@@ -53,29 +53,63 @@ body {
 }
 
 /* ============================================================
-   ~3.8s MASTER LOGO SVG PATH ASSEMBLY
+   STRONG MULTI-DIRECTION MASTER LOGO ASSEMBLY (~4.2s)
    ============================================================ */
-.ii-assembly-svg { overflow: visible; }
+.intro-mark-stage { overflow: visible; }
+.ii-assembly-svg {
+  overflow: visible;
+  transform-origin: center;
+  animation: iiAssemblyLock 0.45s cubic-bezier(0.22, 1, 0.36, 1) 1.92s both;
+}
 
-@keyframes iiPathFromTop {
-  0% { opacity: 0; transform: translateY(-110px); }
+@keyframes iiPathFromLeft {
+  0% { opacity: 0; transform: translateX(-260px) scale(0.88); }
+  18% { opacity: 1; }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes iiPathFromTopLeft {
+  0% { opacity: 0; transform: translate(-160px, -160px) scale(0.85); }
+  22% { opacity: 1; }
+  100% { opacity: 1; transform: translate(0, 0) scale(1); }
+}
+@keyframes iiPathFromBottomLeft {
+  0% { opacity: 0; transform: translate(-130px, 190px) scale(0.88); }
   20% { opacity: 1; }
-  100% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 1; transform: translate(0, 0) scale(1); }
 }
 @keyframes iiPathFromBottom {
-  0% { opacity: 0; transform: translateY(110px); }
+  0% { opacity: 0; transform: translateY(210px) scale(0.88); }
   20% { opacity: 1; }
-  100% { opacity: 1; transform: translateY(0); }
-}
-@keyframes iiPathFromLeft {
-  0% { opacity: 0; transform: translateX(-115px); }
-  20% { opacity: 1; }
-  100% { opacity: 1; transform: translateX(0); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 @keyframes iiPathFromRight {
-  0% { opacity: 0; transform: translateX(115px); }
+  0% { opacity: 0; transform: translateX(260px) scale(0.88); }
+  18% { opacity: 1; }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+@keyframes iiPathFromTopRight {
+  0% { opacity: 0; transform: translate(120px, -210px) scale(0.9); }
   20% { opacity: 1; }
-  100% { opacity: 1; transform: translateX(0); }
+  100% { opacity: 1; transform: translate(0, 0) scale(1); }
+}
+@keyframes iiPathFromBottomFrame {
+  0% { opacity: 0; transform: translate(-110px, 210px) scale(0.9); }
+  20% { opacity: 1; }
+  100% { opacity: 1; transform: translate(0, 0) scale(1); }
+}
+@keyframes iiAssemblyLock {
+  0% { transform: scale(1); filter: drop-shadow(0 0 0 rgba(37, 99, 184, 0)); }
+  45% { transform: scale(1.07); filter: drop-shadow(0 12px 28px rgba(37, 99, 184, 0.45)); }
+  100% { transform: scale(1); filter: drop-shadow(0 8px 18px rgba(11, 25, 48, 0.35)); }
+}
+@keyframes iiTileReveal {
+  0% { opacity: 0; transform: scale(0.92); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes iiLockRing {
+  0% { opacity: 0; transform: scale(0.92); }
+  30% { opacity: 0.7; transform: scale(1.04); }
+  100% { opacity: 0; transform: scale(1.22); }
 }
 @keyframes iiRevealLine {
   0% { opacity: 0; transform: scaleX(0.15); }
@@ -92,7 +126,7 @@ body {
   100% { transform: translateX(105px) rotate(25deg); opacity: 0; }
 }
 @keyframes iiSettleFade {
-  0% { opacity: 0; transform: translateY(6px); }
+  0% { opacity: 0; transform: translateY(8px); }
   100% { opacity: 1; transform: translateY(0); }
 }
 @keyframes iiProgressLine {
@@ -100,17 +134,46 @@ body {
   to { width: 100%; }
 }
 
-.ii-assembly-svg .ii-part-top { animation: iiPathFromTop 1.25s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both; }
-.ii-assembly-svg .ii-part-bottom { animation: iiPathFromBottom 1.25s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both; }
-.ii-assembly-svg .ii-part-left { animation: iiPathFromLeft 1.3s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both; }
-.ii-assembly-svg .ii-part-right { animation: iiPathFromRight 1.3s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both; }
-.ii-assembly-svg .ii-inv-line-1 { transform-origin: 20px 28px; animation: iiRevealLine 0.3s ease 1.15s both; }
-.ii-assembly-svg .ii-inv-line-2 { transform-origin: 20px 34px; animation: iiRevealLine 0.3s ease 1.28s both; }
-.ii-assembly-svg .ii-inv-line-3 { transform-origin: 20px 40px; animation: iiRevealLine 0.3s ease 1.41s both; }
-.ii-assembly-svg .ii-chart-bar-1 { transform-origin: 38px 46px; animation: iiBarUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) 1.25s both; }
-.ii-assembly-svg .ii-chart-bar-2 { transform-origin: 43.5px 46px; animation: iiBarUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) 1.38s both; }
-.ii-assembly-svg .ii-chart-bar-3 { transform-origin: 49px 46px; animation: iiBarUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) 1.51s both; }
-.ii-assembly-svg .ii-final-sweep { animation: iiHighlightSweep 0.65s cubic-bezier(0.22, 1, 0.36, 1) 1.9s both; }
+.ii-assembly-svg .ii-emblem-tile {
+  transform-origin: 32px 32px;
+  animation: iiTileReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) 1.55s both;
+}
+.ii-assembly-svg .ii-part-left {
+  will-change: transform, opacity;
+  animation: iiPathFromLeft 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both;
+}
+.ii-assembly-svg .ii-part-fold {
+  will-change: transform, opacity;
+  animation: iiPathFromTopLeft 0.75s cubic-bezier(0.22, 1, 0.36, 1) 0.3s both;
+}
+.ii-assembly-svg .ii-part-right-1 {
+  will-change: transform, opacity;
+  animation: iiPathFromBottomLeft 0.78s cubic-bezier(0.22, 1, 0.36, 1) 0.55s both;
+}
+.ii-assembly-svg .ii-part-right-2 {
+  will-change: transform, opacity;
+  animation: iiPathFromBottom 0.78s cubic-bezier(0.22, 1, 0.36, 1) 0.72s both;
+}
+.ii-assembly-svg .ii-part-right-3 {
+  will-change: transform, opacity;
+  animation: iiPathFromRight 0.82s cubic-bezier(0.22, 1, 0.36, 1) 0.88s both;
+}
+.ii-assembly-svg .ii-part-top {
+  will-change: transform, opacity;
+  animation: iiPathFromTopRight 0.82s cubic-bezier(0.22, 1, 0.36, 1) 1.08s both;
+}
+.ii-assembly-svg .ii-part-bottom {
+  will-change: transform, opacity;
+  animation: iiPathFromBottomFrame 0.82s cubic-bezier(0.22, 1, 0.36, 1) 1.18s both;
+}
+.ii-assembly-svg .ii-inv-line-1 { transform-origin: 20px 28px; animation: iiRevealLine 0.28s ease 0.75s both; }
+.ii-assembly-svg .ii-inv-line-2 { transform-origin: 20px 34px; animation: iiRevealLine 0.28s ease 0.88s both; }
+.ii-assembly-svg .ii-inv-line-3 { transform-origin: 20px 40px; animation: iiRevealLine 0.28s ease 1.01s both; }
+.ii-assembly-svg .ii-chart-bar-1 { transform-origin: 38px 46px; animation: iiBarUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.9s both; }
+.ii-assembly-svg .ii-chart-bar-2 { transform-origin: 43.5px 46px; animation: iiBarUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) 1.05s both; }
+.ii-assembly-svg .ii-chart-bar-3 { transform-origin: 49px 46px; animation: iiBarUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) 1.2s both; }
+.ii-assembly-svg .ii-lock-ring { transform-origin: 32px 32px; animation: iiLockRing 0.65s cubic-bezier(0.22, 1, 0.36, 1) 1.94s both; }
+.ii-assembly-svg .ii-final-sweep { animation: iiHighlightSweep 0.65s cubic-bezier(0.22, 1, 0.36, 1) 2.2s both; }
 
 /* Intro Screen */
 .intro-overlay {
@@ -125,14 +188,14 @@ body {
   transition: opacity 0.4s ease;
 }
 .intro-overlay.is-leaving { opacity: 0; pointer-events: none; }
-.intro-container { display: flex; flex-direction: column; align-items: center; text-align: center; max-width: 440px; }
-.intro-mark-stage { margin-bottom: 22px; }
-.intro-wordmark { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: var(--dark-primary-text); animation: iiSettleFade 0.45s ease 2.25s both; }
+.intro-container { display: flex; flex-direction: column; align-items: center; text-align: center; max-width: 560px; overflow: visible; }
+.intro-mark-stage { margin-bottom: 22px; overflow: visible; }
+.intro-wordmark { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; color: var(--dark-primary-text); animation: iiSettleFade 0.45s ease 2.55s both; }
 .intro-wordmark span { color: var(--muted-aqua); }
-.intro-tagline { margin: 6px 0 4px; font-size: 15px; font-weight: 500; color: var(--dark-primary-text); animation: iiSettleFade 0.45s ease 2.4s both; }
-.intro-positioning { margin: 0 0 20px; font-size: 13px; font-weight: 400; color: var(--dark-secondary-text); animation: iiSettleFade 0.45s ease 2.52s both; }
+.intro-tagline { margin: 6px 0 4px; font-size: 17px; font-weight: 500; color: var(--dark-primary-text); animation: iiSettleFade 0.45s ease 2.7s both; }
+.intro-positioning { margin: 0 0 20px; font-size: 17px; font-weight: 500; color: var(--dark-secondary-text); animation: iiSettleFade 0.45s ease 2.82s both; }
 .intro-progress-track { width: 210px; height: 3px; border-radius: 999px; background: rgba(213, 224, 234, 0.24); overflow: hidden; margin-bottom: 18px; }
-.intro-progress-fill { height: 100%; background: linear-gradient(90deg, var(--refined-cobalt), var(--muted-aqua)); animation: iiProgressLine 3.4s linear forwards; }
+.intro-progress-fill { height: 100%; background: linear-gradient(90deg, var(--refined-cobalt), var(--muted-aqua)); animation: iiProgressLine 4.05s linear forwards; }
 
 /* ============================================================
    WELCOME (MIDNIGHT NAVY / COBALT) & ADMIN LOGIN (PLATINUM / SOFT WHITE)
@@ -185,9 +248,9 @@ body {
   background: var(--deep-teal);
 }
 
-.brand-lockup { display: inline-flex; align-items: center; gap: 11px; }
-.brand-name { font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
-.brand-tagline { font-size: 12px; font-weight: 400; margin-top: 2px; }
+.brand-lockup { display: inline-flex; align-items: center; gap: 12px; }
+.brand-name { font-weight: 700; letter-spacing: -0.02em; line-height: 1.18; }
+.brand-tagline { font-size: clamp(16px, 1.5vw, 18.5px); font-weight: 500; line-height: 1.35; margin-top: 2px; }
 
 .welcome-hero-body {
   flex: 1;
@@ -197,13 +260,12 @@ body {
   justify-content: space-between;
 }
 
-.welcome-positioning { font-size: 13px; font-weight: 600; color: var(--muted-aqua); margin: 0 0 12px; }
 .welcome-headline {
   margin: 0 0 14px;
-  font-size: clamp(28px, 2.7vw, 34px);
+  font-size: clamp(16px, 1.5vw, 18.5px);
   font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.24;
+  letter-spacing: -0.015em;
+  line-height: 1.4;
   color: var(--dark-primary-text);
 }
 .welcome-headline span { color: var(--muted-aqua); }
@@ -278,49 +340,77 @@ body {
   align-items: center;
   justify-content: center;
   min-width: 0;
-  padding: 36px 24px;
-  background: var(--right-bg);
+  padding: 40px 28px;
+  background-color: #E7EFF7;
+  background-image:
+    radial-gradient(560px circle at 85% 15%, rgba(23, 92, 168, 0.14), transparent 62%),
+    radial-gradient(480px circle at 15% 88%, rgba(22, 127, 120, 0.10), transparent 60%),
+    linear-gradient(to right, rgba(23, 92, 168, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(23, 92, 168, 0.04) 1px, transparent 1px);
+  background-size: auto, auto, 32px 32px, 32px 32px;
+}
+
+@keyframes authCardRise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .auth-card {
   width: 100%;
-  max-width: 450px;
+  max-width: 458px;
+  overflow: hidden;
   background: var(--white);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-lg);
-  padding: 30px;
-  box-shadow: var(--shadow-card);
+  border: 1px solid #C2D3E3;
+  border-radius: 14px;
+  box-shadow: 0 24px 52px rgba(11, 25, 48, 0.18), 0 6px 16px rgba(11, 25, 48, 0.08);
   color: var(--light-primary-text);
+  animation: authCardRise 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.auth-card-brand {
-  padding-bottom: 14px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--mist-blue);
+.auth-card-banner {
+  padding: 24px 28px 20px;
+  background:
+    radial-gradient(360px circle at 92% 15%, rgba(37, 99, 184, 0.35), transparent 60%),
+    linear-gradient(135deg, #0B1930 0%, #102B49 58%, #175CA8 100%);
+  border-bottom: 3px solid var(--deep-teal);
 }
 
-.auth-security-badge {
-  display: inline-flex;
+.auth-card-body {
+  padding: 26px 28px 28px;
+}
+
+.auth-title-row {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--deep-teal);
-  margin-bottom: 10px;
+  gap: 11px;
+  margin-bottom: 8px;
+}
+
+.auth-title-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: rgba(22, 127, 120, 0.24);
+  border: 1px solid rgba(101, 184, 171, 0.45);
+  color: var(--muted-aqua);
+  flex-shrink: 0;
 }
 
 .auth-card-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--light-primary-text);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--dark-primary-text);
 }
 
 .auth-card-sub {
-  margin: 5px 0 18px;
+  margin: 0;
   font-size: 13.5px;
-  color: var(--light-secondary-text);
+  line-height: 1.5;
+  color: var(--dark-secondary-text);
 }
 
 .tab-switch {
@@ -410,11 +500,28 @@ body {
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-primary {
   width: 100%;
-  background: var(--enterprise-blue);
+  margin-top: 6px;
+  padding: 12px 16px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #175CA8 0%, #2563B8 100%);
   color: var(--white);
-  box-shadow: 0 1px 3px rgba(11, 25, 48, 0.16);
+  box-shadow: 0 6px 16px rgba(23, 92, 168, 0.30);
+  transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
-.btn-primary:hover:not(:disabled) { background: var(--deep-navy); }
+.btn-primary .btn-arrow {
+  transition: transform 0.16s ease;
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #102B49 0%, #175CA8 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(16, 43, 73, 0.34);
+}
+.btn-primary:hover:not(:disabled) .btn-arrow {
+  transform: translateX(3px);
+}
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
 
 .btn-secondary {
   background: var(--white);
@@ -445,13 +552,6 @@ body {
 }
 .notice-success { background: #ECFDF5; border: 1px solid #A7F3D0; color: var(--deep-teal); }
 
-.auth-footnote {
-  margin: 14px 0 0;
-  font-size: 13px;
-  color: var(--light-secondary-text);
-  text-align: center;
-}
-
 @media (max-width: 1120px) {
   .feature-stack { grid-template-columns: 1fr; }
 }
@@ -465,7 +565,8 @@ body {
 }
 
 @media (max-width: 540px) {
-  .auth-card { padding: 22px; }
+  .auth-card-banner { padding: 20px; }
+  .auth-card-body { padding: 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

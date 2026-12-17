@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Eye,
   EyeOff,
   FileSpreadsheet,
-  Lock,
   ShieldCheck,
   UploadCloud,
 } from 'lucide-react';
 import { LiveLogoMark } from '../Components/common/LiveLogo.jsx';
+import { apiRequest } from '../api/client.js';
 
 export function WelcomeAuthPage() {
   const [mode, setMode] = useState('signin');
@@ -16,6 +16,21 @@ export function WelcomeAuthPage() {
   const [touched, setTouched] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [apiReady, setApiReady] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/api/health')
+      .then((res) => {
+        if (active && res?.status === 'ok') setApiReady(true);
+      })
+      .catch(() => {
+        if (active) setApiReady(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [form, setForm] = useState({
     companyName: '',
@@ -74,18 +89,22 @@ export function WelcomeAuthPage() {
       <section className="welcome-hero">
         <div className="welcome-top-bar">
           <LiveLogoMark dark showTagline />
-          <span className="workspace-pill">
-            <span className="workspace-dot" /> Protected Workspace
+          <span
+            className="workspace-pill"
+            title={apiReady ? 'API Connected (localhost:5000)' : 'Connecting to API...'}
+          >
+            <span
+              className="workspace-dot"
+              style={{ background: apiReady ? 'var(--deep-teal)' : '#617487' }}
+            />
+            Protected Workspace
           </span>
         </div>
 
         <div className="welcome-hero-body">
           <div>
-            <div className="welcome-positioning">
-              AI-Powered Invoice Verification &amp; Purchase Intelligence
-            </div>
             <h1 className="welcome-headline">
-              Beyond Invoices. <span>Into Insights.</span>
+              AI-Powered Invoice Verification &amp; <span>Purchase Intelligence</span>
             </h1>
             <p className="welcome-desc">
               Simplify invoice verification and purchase reporting with AI. Upload supplier invoices
@@ -132,22 +151,24 @@ export function WelcomeAuthPage() {
 
       <section className="auth-panel">
         <div className="auth-card">
-          <div className="auth-card-brand">
-            <LiveLogoMark dark showTagline size="sm" />
+          <div className="auth-card-banner">
+            <div className="auth-title-row">
+              <span className="auth-title-icon">
+                <ShieldCheck size={18} />
+              </span>
+              <h2 className="auth-card-title">
+                {mode === 'signin' ? 'Administrator Sign In' : 'Create Company Workspace'}
+              </h2>
+            </div>
+            <p className="auth-card-sub">
+              {mode === 'signin'
+                ? 'Access verified purchase records, supplier analytics, and tax summaries.'
+                : 'Register your organization for isolated administrator billing control.'}
+            </p>
           </div>
-          <div className="auth-security-badge">
-            <Lock size={14} /> Authorized Company Administrator Access
-          </div>
-          <h2 className="auth-card-title">
-            {mode === 'signin' ? 'Administrator Sign In' : 'Create Company Workspace'}
-          </h2>
-          <p className="auth-card-sub">
-            {mode === 'signin'
-              ? 'Access verified purchase records, supplier analytics, and tax summaries.'
-              : 'Register your organization for isolated administrator billing control.'}
-          </p>
 
-          <div className="tab-switch">
+          <div className="auth-card-body">
+            <div className="tab-switch">
             <button
               type="button"
               className={`tab-btn ${mode === 'signin' ? 'active' : ''}`}
@@ -246,13 +267,10 @@ export function WelcomeAuthPage() {
 
             <button type="submit" className="btn btn-primary">
               {mode === 'signin' ? 'Sign In to InvoiceInsight AI' : 'Create Admin Workspace'}
-              <ArrowRight size={16} />
+              <ArrowRight size={16} className="btn-arrow" />
             </button>
           </form>
-
-          <p className="auth-footnote">
-            Only the authorized company administrator can sign in, manage purchase records, and export reports.
-          </p>
+          </div>
         </div>
       </section>
     </div>
