@@ -1,0 +1,203 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id              String           @id @default(cuid())
+  name            String
+  industry        String           @default("Manufacturing")
+  gstin           String
+  stateCode       String           @default("27")
+  createdAt       DateTime         @default(now())
+  users           User[]
+  suppliers       Supplier[]
+  purchaseOrders  PurchaseOrder[]
+  invoices        Invoice[]
+  aiUsageLogs     AiUsageLog[]
+  knowledgeChunks KnowledgeChunk[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  companyId    String
+  company      Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name         String
+  email        String       @unique
+  passwordHash String
+  role         String       @default("ADMIN") // Company Administrator
+  createdAt    DateTime     @default(now())
+  invoices     Invoice[]
+  aiUsageLogs  AiUsageLog[]
+
+  @@index([companyId])
+}
+
+model Supplier {
+  id             String          @id @default(cuid())
+  companyId      String
+  company        Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name           String
+  gstin          String
+  category       String
+  contactEmail   String
+  paymentTerms   String          @default("Net 30")
+  city           String          @default("Mumbai")
+  createdAt      DateTime        @default(now())
+  purchaseOrders PurchaseOrder[]
+  invoices       Invoice[]
+
+  @@unique([companyId, name])
+  @@index([companyId])
+}
+
+model PurchaseOrder {
+  id           String              @id @default(cuid())
+  companyId    String
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplierId   String
+  supplier     Supplier            @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  poNumber     String
+  orderDate    DateTime
+  expectedDate DateTime?
+  status       String              @default("OPEN") // OPEN | MATCHED | DISCREPANCY | PARTIALLY_BILLED
+  subtotal     Float
+  taxAmount    Float
+  totalAmount  Float
+  notes        String?
+  createdAt    DateTime            @default(now())
+  items        PurchaseOrderItem[]
+  invoices     Invoice[]
+
+  @@unique([companyId, poNumber])
+  @@index([companyId, supplierId])
+}
+
+model PurchaseOrderItem {
+  id              String        @id @default(cuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  itemName        String
+  hsnCode         String        @default("2106")
+  unit            String        @default("kg")
+  orderedQty      Float
+  unitPrice       Float
+  gstRate         Float         @default(18)
+
+  @@index([purchaseOrderId])
+}
+
+model Invoice {
+  id               String         @id @default(cuid())
+  companyId        String
+  company          Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  supplierId       String?
+  supplier         Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  purchaseOrderId  String?
+  purchaseOrder    PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  createdById      String?
+  createdBy        User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  invoiceNumber    String
+  invoiceDate      DateTime
+  workflowType     String         @default("DIRECT") // DIRECT | VERIFIED_PO
+  documentType     String         @default("Supplier Invoice")
+  category         String         @default("Raw Materials")
+  status           String         @default("NEEDS_REVIEW") // RECORDED | VERIFIED | NEEDS_REVIEW | DISCREPANCY | APPROVED | REJECTED
+  originalFileName String
+  storedFileName   String
+  mimeType         String
+  fileSize         Int
+  taxableAmount    Float
+  cgst             Float          @default(0)
+  sgst             Float          @default(0)
+  igst             Float          @default(0)
+  totalAmount      Float
+  discrepancyCount Int            @default(0)
+  extractionMode   String         @default("LOCAL_HEURISTIC")
+  aiSummary        String?
+  extractedJson    String?
+  toolTraceJson    String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  items            InvoiceItem[]
+  discrepancies    Discrepancy[]
+  aiUsageLogs      AiUsageLog[]
+
+  @@unique([companyId, invoiceNumber])
+  @@index([companyId, status])
+  @@index([companyId, invoiceDate])
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  itemName    String
+  hsnCode     String  @default("2106")
+  unit        String  @default("kg")
+  invoicedQty Float
+  unitPrice   Float
+  gstRate     Float   @default(18)
+  taxAmount   Float
+  lineTotal   Float
+
+  @@index([invoiceId])
+}
+
+model Discrepancy {
+  id              String    @id @default(cuid())
+  invoiceId       String
+  invoice         Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  itemName        String
+  type            String    // QTY_MISMATCH | RATE_MISMATCH | GST_MISMATCH | UNORDERED_ITEM | MISSING_PO
+  severity        String    @default("HIGH") // HIGH | MEDIUM | LOW
+  expectedValue   String
+  actualValue     String
+  financialImpact Float     @default(0)
+  note            String
+  resolved        Boolean   @default(false)
+  resolvedBy      String?
+  resolvedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([invoiceId])
+}
+
+model AiUsageLog {
+  id               String   @id @default(cuid())
+  companyId        String
+  company          Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId           String?
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  invoiceId        String?
+  invoice          Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  operation        String
+  provider         String
+  model            String
+  promptTokens     Int
+  completionTokens Int
+  totalTokens      Int
+  estimatedCostInr Float
+  latencyMs        Int
+  createdAt        DateTime @default(now())
+
+  @@index([companyId, createdAt])
+}
+
+model KnowledgeChunk {
+  id            String   @id @default(cuid())
+  companyId     String
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sourceType    String   // PO | SUPPLIER | INVOICE | TAX_RULE
+  sourceId      String
+  title         String
+  content       String
+  embeddingJson String
+  createdAt     DateTime @default(now())
+
+  @@index([companyId, sourceType])
+}

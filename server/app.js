@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import env, { getActiveAiProvider } from './config/env.js';
+import prisma from './db/prisma.js';
 import { createSlidingWindowLimiter, sanitizeInputMiddleware } from './middleware/security.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
@@ -21,14 +22,24 @@ export function createApp() {
   const apiLimiter = createSlidingWindowLimiter({ windowMs: 15 * 60 * 1000, maxRequests: 300 });
   app.use('/api', apiLimiter);
 
-  app.get('/api/health', (_req, res) => {
-    res.status(200).json({
-      status: 'ok',
-      service: 'InvoiceInsight AI API',
-      aiProvider: getActiveAiProvider(),
-      environment: env.NODE_ENV,
-      timestamp: new Date().toISOString(),
-    });
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.status(200).json({
+        status: 'ok',
+        service: 'InvoiceInsight AI API',
+        database: 'connected',
+        aiProvider: getActiveAiProvider(),
+        environment: env.NODE_ENV,
+        timestamp: new Date().toISOString(),
+      });
+    } catch {
+      res.status(503).json({
+        status: 'error',
+        service: 'InvoiceInsight AI API',
+        database: 'disconnected',
+      });
+    }
   });
 
   app.use(notFound);
