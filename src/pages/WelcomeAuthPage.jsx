@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Eye,
@@ -9,8 +10,12 @@ import {
 } from 'lucide-react';
 import { LiveLogoMark } from '../Components/common/LiveLogo.jsx';
 import { apiRequest } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 
 export function WelcomeAuthPage() {
+  const navigate = useNavigate();
+  const { loginSuccess } = useAuth();
+
   const [mode, setMode] = useState('signin');
   const [showPassword, setShowPassword] = useState(false);
   const [touched, setTouched] = useState({});
@@ -97,11 +102,8 @@ export function WelcomeAuthPage() {
         body: JSON.stringify(payload),
       });
 
-      localStorage.setItem('invoiceinsight_token', data.token);
-      localStorage.setItem('invoiceinsight_user', JSON.stringify(data.user));
-      setStatusMessage(
-        `Welcome ${data.user.name}! Authenticated as ${data.user.role} for ${data.user.company?.name || 'your company'}.`
-      );
+      loginSuccess(data.token, data.user);
+      navigate('/dashboard');
     } catch (err) {
       setErrorMessage(err.message || 'Authentication failed. Please try again.');
     } finally {
