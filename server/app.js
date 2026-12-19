@@ -1,4 +1,5 @@
 import express from 'express';
+import { createAuthRouter } from './routes/auth.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import env, { getActiveAiProvider } from './config/env.js';
@@ -40,8 +41,8 @@ export function createApp() {
         database: 'disconnected',
       });
     }
-  });
-
+    });
+  app.use('/api/auth', createAuthRouter());
   app.use(notFound);
   app.use(errorHandler);
 

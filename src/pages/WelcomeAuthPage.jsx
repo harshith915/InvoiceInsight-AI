@@ -16,6 +16,8 @@ export function WelcomeAuthPage() {
   const [touched, setTouched] = useState({});
   const [submitted, setSubmitted] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [apiReady, setApiReady] = useState(false);
 
   useEffect(() => {
@@ -70,18 +72,41 @@ export function WelcomeAuthPage() {
   const errors = getErrors();
   const showError = (field) => Boolean((touched[field] || submitted) && errors[field]);
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
     setSubmitted(true);
-    if (Object.keys(errors).length > 0) {
-      setStatusMessage('');
-      return;
+    setStatusMessage('');
+    setErrorMessage('');
+    if (Object.keys(errors).length > 0) return;
+
+    setSubmitting(true);
+    try {
+      const endpoint = mode === 'signin' ? '/api/auth/login' : '/api/auth/register';
+      const payload =
+        mode === 'signin'
+          ? { email: form.email.trim(), password: form.password }
+          : {
+              companyName: form.companyName.trim(),
+              adminName: form.adminName.trim(),
+              email: form.email.trim(),
+              password: form.password,
+            };
+
+      const data = await apiRequest(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+
+      localStorage.setItem('invoiceinsight_token', data.token);
+      localStorage.setItem('invoiceinsight_user', JSON.stringify(data.user));
+      setStatusMessage(
+        `Welcome ${data.user.name}! Authenticated as ${data.user.role} for ${data.user.company?.name || 'your company'}.`
+      );
+    } catch (err) {
+      setErrorMessage(err.message || 'Authentication failed. Please try again.');
+    } finally {
+      setSubmitting(false);
     }
-    setStatusMessage(
-      mode === 'signin'
-        ? `Administrator validation passed for ${form.email}. Ready for backend auth connection.`
-        : `Company workspace validation passed for ${form.companyName}. Ready for backend registration.`
-    );
   }
 
   return (
@@ -169,107 +194,114 @@ export function WelcomeAuthPage() {
 
           <div className="auth-card-body">
             <div className="tab-switch">
-            <button
-              type="button"
-              className={`tab-btn ${mode === 'signin' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('signin');
-                setSubmitted(false);
-                setStatusMessage('');
-              }}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              className={`tab-btn ${mode === 'create' ? 'active' : ''}`}
-              onClick={() => {
-                setMode('create');
-                setSubmitted(false);
-                setStatusMessage('');
-              }}
-            >
-              Create Company
-            </button>
-          </div>
-
-          {statusMessage && <div className="notice-box notice-success">{statusMessage}</div>}
-
-          <form onSubmit={handleSubmit} noValidate>
-            {mode === 'create' && (
-              <>
-                <div className="field">
-                  <label className="field-label" htmlFor="companyName">Company Name</label>
-                  <input
-                    id="companyName"
-                    className={`input ${showError('companyName') ? 'has-error' : ''}`}
-                    placeholder="e.g. Bharat Precision Components Pvt Ltd"
-                    value={form.companyName}
-                    onChange={(e) => updateField('companyName', e.target.value)}
-                    onBlur={() => handleBlur('companyName')}
-                  />
-                  {showError('companyName') && <span className="field-error">{errors.companyName}</span>}
-                </div>
-
-                <div className="field">
-                  <label className="field-label" htmlFor="adminName">Administrator Full Name</label>
-                  <input
-                    id="adminName"
-                    className={`input ${showError('adminName') ? 'has-error' : ''}`}
-                    placeholder="Authorized administrator name"
-                    value={form.adminName}
-                    onChange={(e) => updateField('adminName', e.target.value)}
-                    onBlur={() => handleBlur('adminName')}
-                  />
-                  {showError('adminName') && <span className="field-error">{errors.adminName}</span>}
-                </div>
-              </>
-            )}
-
-            <div className="field">
-              <label className="field-label" htmlFor="adminEmail">Admin Email</label>
-              <input
-                id="adminEmail"
-                type="email"
-                className={`input ${showError('email') ? 'has-error' : ''}`}
-                placeholder="admin@company.in"
-                value={form.email}
-                onChange={(e) => updateField('email', e.target.value)}
-                onBlur={() => handleBlur('email')}
-              />
-              {showError('email') && <span className="field-error">{errors.email}</span>}
+              <button
+                type="button"
+                className={`tab-btn ${mode === 'signin' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('signin');
+                  setSubmitted(false);
+                  setStatusMessage('');
+                  setErrorMessage('');
+                }}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                className={`tab-btn ${mode === 'create' ? 'active' : ''}`}
+                onClick={() => {
+                  setMode('create');
+                  setSubmitted(false);
+                  setStatusMessage('');
+                  setErrorMessage('');
+                }}
+              >
+                Create Company
+              </button>
             </div>
 
-            <div className="field">
-              <label className="field-label" htmlFor="adminPassword">Password</label>
-              <div className="input-wrap">
+            {errorMessage && <div className="notice-box notice-error">{errorMessage}</div>}
+            {statusMessage && <div className="notice-box notice-success">{statusMessage}</div>}
+
+            <form onSubmit={handleSubmit} noValidate>
+              {mode === 'create' && (
+                <>
+                  <div className="field">
+                    <label className="field-label" htmlFor="companyName">Company Name</label>
+                    <input
+                      id="companyName"
+                      className={`input ${showError('companyName') ? 'has-error' : ''}`}
+                      placeholder="e.g. Bharat Precision Components Pvt Ltd"
+                      value={form.companyName}
+                      onChange={(e) => updateField('companyName', e.target.value)}
+                      onBlur={() => handleBlur('companyName')}
+                    />
+                    {showError('companyName') && <span className="field-error">{errors.companyName}</span>}
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="adminName">Administrator Full Name</label>
+                    <input
+                      id="adminName"
+                      className={`input ${showError('adminName') ? 'has-error' : ''}`}
+                      placeholder="Authorized administrator name"
+                      value={form.adminName}
+                      onChange={(e) => updateField('adminName', e.target.value)}
+                      onBlur={() => handleBlur('adminName')}
+                    />
+                    {showError('adminName') && <span className="field-error">{errors.adminName}</span>}
+                  </div>
+                </>
+              )}
+
+              <div className="field">
+                <label className="field-label" htmlFor="adminEmail">Admin Email</label>
                 <input
-                  id="adminPassword"
-                  type={showPassword ? 'text' : 'password'}
-                  className={`input ${showError('password') ? 'has-error' : ''}`}
-                  style={{ paddingRight: 38 }}
-                  placeholder="Minimum 8 characters"
-                  value={form.password}
-                  onChange={(e) => updateField('password', e.target.value)}
-                  onBlur={() => handleBlur('password')}
+                  id="adminEmail"
+                  type="email"
+                  className={`input ${showError('email') ? 'has-error' : ''}`}
+                  placeholder="admin@company.in"
+                  value={form.email}
+                  onChange={(e) => updateField('email', e.target.value)}
+                  onBlur={() => handleBlur('email')}
                 />
-                <button
-                  type="button"
-                  className="password-toggle"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
+                {showError('email') && <span className="field-error">{errors.email}</span>}
               </div>
-              {showError('password') && <span className="field-error">{errors.password}</span>}
-            </div>
 
-            <button type="submit" className="btn btn-primary">
-              {mode === 'signin' ? 'Sign In to InvoiceInsight AI' : 'Create Admin Workspace'}
-              <ArrowRight size={16} className="btn-arrow" />
-            </button>
-          </form>
+              <div className="field">
+                <label className="field-label" htmlFor="adminPassword">Password</label>
+                <div className="input-wrap">
+                  <input
+                    id="adminPassword"
+                    type={showPassword ? 'text' : 'password'}
+                    className={`input ${showError('password') ? 'has-error' : ''}`}
+                    style={{ paddingRight: 38 }}
+                    placeholder="Minimum 8 characters"
+                    value={form.password}
+                    onChange={(e) => updateField('password', e.target.value)}
+                    onBlur={() => handleBlur('password')}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowPassword((v) => !v)}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+                {showError('password') && <span className="field-error">{errors.password}</span>}
+              </div>
+
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting
+                  ? 'Verifying...'
+                  : mode === 'signin'
+                    ? 'Sign In to InvoiceInsight AI'
+                    : 'Create Admin Workspace'}
+                <ArrowRight size={16} className="btn-arrow" />
+              </button>
+            </form>
           </div>
         </div>
       </section>
