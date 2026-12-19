@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { LiveLogoSplash } from './Components/common/LiveLogo.jsx';
 import { WelcomeAuthPage } from './pages/WelcomeAuthPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
+import { ProcurementPage } from './pages/ProcurementPage.jsx';
 
 const INTRO_KEY = 'invoiceinsight_intro_seen';
 
@@ -51,6 +52,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/procurement"
+            element={
+              <ProtectedRoute>
+                <ProcurementPage />
               </ProtectedRoute>
             }
           />
