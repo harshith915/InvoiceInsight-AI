@@ -5,3 +5,5 @@ coverage
 .DS_Store
 *.db
 *.db-journal
+server/uploads/*
+!server/uploads/.gitkeep

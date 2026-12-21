@@ -2,6 +2,7 @@ import express from 'express';
 import { createAuthRouter } from './routes/auth.js';
 import { createDashboardRouter } from './routes/dashboard.js';
 import { createProcurementRouter } from './routes/procurement.js';
+import { createInvoicesRouter } from './routes/invoices.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import env, { getActiveAiProvider } from './config/env.js';
@@ -46,6 +47,7 @@ export function createApp() {
     });
   app.use('/api/auth', createAuthRouter());
   app.use('/api/dashboard', createDashboardRouter());
+  app.use('/api/invoices', createInvoicesRouter());
   app.use('/api', createProcurementRouter());
   app.use(notFound);
   app.use(errorHandler);

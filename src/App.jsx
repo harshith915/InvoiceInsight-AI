@@ -5,6 +5,7 @@ import { LiveLogoSplash } from './Components/common/LiveLogo.jsx';
 import { WelcomeAuthPage } from './pages/WelcomeAuthPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
 import { ProcurementPage } from './pages/ProcurementPage.jsx';
+import { InvoicesPage } from './pages/InvoicesPage.jsx';
 
 const INTRO_KEY = 'invoiceinsight_intro_seen';
 
@@ -60,6 +61,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <ProcurementPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/invoices"
+            element={
+              <ProtectedRoute>
+                <InvoicesPage />
               </ProtectedRoute>
             }
           />

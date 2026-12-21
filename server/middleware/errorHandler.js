@@ -20,6 +20,18 @@ export function errorHandler(err, _req, res, _next) {
     });
   }
 
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({
+      error: 'Uploaded file exceeds the 10 MB limit.',
+    });
+  }
+
+  if (err?.name === 'MulterError') {
+    return res.status(400).json({
+      error: err.message || 'Invalid file upload request.',
+    });
+  }
+
   const status = err?.status || 500;
   const message = status >= 500 ? 'Internal server error' : err.message;
 
