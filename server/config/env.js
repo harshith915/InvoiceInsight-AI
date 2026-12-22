@@ -13,6 +13,8 @@ const envSchema = z.object({
   AI_PROVIDER: z.enum(['auto', 'gemini', 'openai', 'deterministic']).default('auto'),
   GEMINI_API_KEY: z.string().optional().default(''),
   OPENAI_API_KEY: z.string().optional().default(''),
+  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  OPENAI_MODEL: z.string().default('gpt-4o-mini'),
 });
 
 const parsed = envSchema.safeParse(process.env);

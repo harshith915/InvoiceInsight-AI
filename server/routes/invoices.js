@@ -7,6 +7,7 @@ import { z } from 'zod';
 import prisma from '../db/prisma.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errorHandler.js';
+import { extractStructuredInvoice } from '../services/aiProvider.js';
 
 const UPLOAD_DIR = path.resolve('server/uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -40,12 +41,12 @@ const upload = multer({
 
 const uploadBodySchema = z.object({
   workflowType: z.enum(['DIRECT', 'VERIFIED_PO']).default('DIRECT'),
-  invoiceNumber: z.string().trim().min(2, 'Invoice number is required.'),
-  invoiceDate: z.string().trim().optional(),
+  invoiceNumber: z.string().trim().optional().default(''),
+  invoiceDate: z.string().trim().optional().default(''),
   category: z.string().trim().optional().default('General Purchases'),
   supplierId: z.string().trim().optional().default(''),
   purchaseOrderId: z.string().trim().optional().default(''),
-  taxableAmount: z.coerce.number().nonnegative('Taxable amount cannot be negative.').default(0),
+  taxableAmount: z.string().optional().default(''),
   gstRate: z.coerce.number().min(0).max(28).default(18),
   notes: z.string().trim().optional().default(''),
 });
@@ -53,6 +54,27 @@ const uploadBodySchema = z.object({
 export function createInvoicesRouter() {
   const router = Router();
   router.use(requireAdmin);
+
+  router.get('/ai-usage', async (req, res, next) => {
+    try {
+      const companyId = req.user.companyId;
+      const agg = await prisma.aiUsageLog.aggregate({
+        where: { companyId },
+        _count: { id: true },
+        _sum: { totalTokens: true, estimatedCostInr: true },
+        _avg: { latencyMs: true },
+      });
+
+      res.status(200).json({
+        runs: agg._count.id || 0,
+        totalTokens: agg._sum.totalTokens || 0,
+        totalCostInr: Number((agg._sum.estimatedCostInr || 0).toFixed(4)),
+        avgLatencyMs: Math.round(agg._avg.latencyMs || 0),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   router.get('/', async (req, res, next) => {
     try {
@@ -84,6 +106,7 @@ export function createInvoicesRouter() {
           include: {
             supplier: { select: { id: true, name: true } },
             purchaseOrder: { select: { id: true, poNumber: true } },
+            items: true,
             _count: { select: { items: true, discrepancies: true } },
           },
           orderBy: { invoiceDate: 'desc' },
@@ -115,79 +138,146 @@ export function createInvoicesRouter() {
       const data = uploadBodySchema.parse(req.body);
       const companyId = req.user.companyId;
 
-      const duplicate = await prisma.invoice.findFirst({
-        where: { companyId, invoiceNumber: data.invoiceNumber },
-      });
-      if (duplicate) {
-        fs.unlink(req.file.path, () => {});
-        return next(new ApiError(409, `Invoice "${data.invoiceNumber}" is already uploaded in your workspace.`));
-      }
-
-      let validSupplierId = null;
+      let validSupplier = null;
       if (data.supplierId) {
-        const sup = await prisma.supplier.findFirst({ where: { id: data.supplierId, companyId } });
-        if (!sup) {
+        validSupplier = await prisma.supplier.findFirst({ where: { id: data.supplierId, companyId } });
+        if (!validSupplier) {
           fs.unlink(req.file.path, () => {});
           return next(new ApiError(404, 'Selected supplier was not found in your company.'));
         }
-        validSupplierId = sup.id;
       }
 
-      let validPoId = null;
+      let validPo = null;
       if (data.workflowType === 'VERIFIED_PO' && data.purchaseOrderId) {
-        const po = await prisma.purchaseOrder.findFirst({ where: { id: data.purchaseOrderId, companyId } });
-        if (!po) {
+        validPo = await prisma.purchaseOrder.findFirst({
+          where: { id: data.purchaseOrderId, companyId },
+          include: { supplier: true },
+        });
+        if (!validPo) {
           fs.unlink(req.file.path, () => {});
           return next(new ApiError(404, 'Selected Purchase Order was not found in your company.'));
         }
-        validPoId = po.id;
-        if (!validSupplierId) validSupplierId = po.supplierId;
+        if (!validSupplier && validPo.supplier) validSupplier = validPo.supplier;
       }
 
-      const totalTax = Number(((data.taxableAmount * data.gstRate) / 100).toFixed(2));
-      const cgst = Number((totalTax / 2).toFixed(2));
-      const sgst = Number((totalTax - cgst).toFixed(2));
-      const totalAmount = Number((data.taxableAmount + totalTax).toFixed(2));
-
-      const parsedDate = data.invoiceDate ? new Date(data.invoiceDate) : new Date();
-      const invoiceDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
-
-      const invoice = await prisma.invoice.create({
-        data: {
-          companyId,
-          supplierId: validSupplierId,
-          purchaseOrderId: validPoId,
-          createdById: req.user.id,
-          invoiceNumber: data.invoiceNumber,
-          invoiceDate,
-          workflowType: data.workflowType,
+      // Run AI / Fallback Structured Extraction (with token & cost telemetry)
+      const aiResult = await extractStructuredInvoice({
+        filePath: req.file.path,
+        fileName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        workflowType: data.workflowType,
+        hints: {
+          invoiceNumber: data.invoiceNumber || undefined,
+          invoiceDate: data.invoiceDate || undefined,
           category: data.category,
-          status: data.workflowType === 'DIRECT' ? 'RECORDED' : 'NEEDS_REVIEW',
-          originalFileName: req.file.originalname,
-          storedFileName: req.file.filename,
-          mimeType: req.file.mimetype,
-          fileSize: req.file.size,
-          taxableAmount: Number(data.taxableAmount.toFixed(2)),
-          cgst,
-          sgst,
-          igst: 0,
-          totalAmount,
-          aiSummary:
-            data.notes ||
-            (data.workflowType === 'DIRECT'
-              ? 'Direct invoice file uploaded into purchase ledger.'
-              : 'Uploaded for Purchase Order verification.'),
-        },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          purchaseOrder: { select: { id: true, poNumber: true } },
-          _count: { select: { items: true, discrepancies: true } },
+          supplierName: validSupplier?.name,
+          supplierGstin: validSupplier?.gstin,
+          poNumber: validPo?.poNumber,
+          taxableAmount: data.taxableAmount ? Number(data.taxableAmount) : undefined,
+          gstRate: data.gstRate,
         },
       });
 
+      const ext = aiResult.extracted;
+      const finalInvoiceNumber = (data.invoiceNumber || ext.invoiceNumber).trim();
+
+      const duplicate = await prisma.invoice.findFirst({
+        where: { companyId, invoiceNumber: finalInvoiceNumber },
+      });
+      if (duplicate) {
+        fs.unlink(req.file.path, () => {});
+        return next(new ApiError(409, `Invoice "${finalInvoiceNumber}" is already uploaded in your workspace.`));
+      }
+
+      const parsedDate = new Date(data.invoiceDate || ext.invoiceDate);
+      const invoiceDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+
+      const mappedItems = ext.lineItems.map((item) => {
+        const lineBase = Number(item.invoicedQty) * Number(item.unitPrice);
+        const taxAmount = item.taxAmount ?? Number(((lineBase * item.gstRate) / 100).toFixed(2));
+        const lineTotal = item.lineTotal ?? Number((lineBase + taxAmount).toFixed(2));
+        return {
+          itemName: item.itemName,
+          hsnCode: item.hsnCode || '2106',
+          unit: item.unit || 'pcs',
+          invoicedQty: Number(item.invoicedQty),
+          unitPrice: Number(item.unitPrice),
+          gstRate: Number(item.gstRate),
+          taxAmount,
+          lineTotal,
+        };
+      });
+
+      const extractionMode =
+        aiResult.provider === 'gemini'
+          ? 'GEMINI'
+          : aiResult.provider === 'openai'
+            ? 'OPENAI'
+            : 'LOCAL_DETERMINISTIC';
+
+      const invoice = await prisma.$transaction(async (tx) => {
+        const created = await tx.invoice.create({
+          data: {
+            companyId,
+            supplierId: validSupplier?.id || null,
+            purchaseOrderId: validPo?.id || null,
+            createdById: req.user.id,
+            invoiceNumber: finalInvoiceNumber,
+            invoiceDate,
+            workflowType: data.workflowType,
+            category: ext.category || data.category,
+            status: data.workflowType === 'DIRECT' ? 'RECORDED' : 'NEEDS_REVIEW',
+            originalFileName: req.file.originalname,
+            storedFileName: req.file.filename,
+            mimeType: req.file.mimetype,
+            fileSize: req.file.size,
+            taxableAmount: Number(ext.taxableAmount.toFixed(2)),
+            cgst: Number(ext.cgst.toFixed(2)),
+            sgst: Number(ext.sgst.toFixed(2)),
+            igst: Number(ext.igst.toFixed(2)),
+            totalAmount: Number(ext.totalAmount.toFixed(2)),
+            extractionMode,
+            aiSummary: data.notes || ext.summary || 'Structured invoice extracted cleanly.',
+            extractedJson: JSON.stringify(ext),
+            items: { create: mappedItems },
+          },
+          include: {
+            supplier: { select: { id: true, name: true } },
+            purchaseOrder: { select: { id: true, poNumber: true } },
+            items: true,
+            _count: { select: { items: true, discrepancies: true } },
+          },
+        });
+
+        await tx.aiUsageLog.create({
+          data: {
+            companyId,
+            userId: req.user.id,
+            invoiceId: created.id,
+            operation: 'INVOICE_EXTRACTION',
+            provider: aiResult.provider,
+            model: aiResult.model,
+            promptTokens: aiResult.promptTokens,
+            completionTokens: aiResult.completionTokens,
+            totalTokens: aiResult.promptTokens + aiResult.completionTokens,
+            estimatedCostInr: aiResult.estimatedCostInr,
+            latencyMs: aiResult.latencyMs,
+          },
+        });
+
+        return created;
+      });
+
       res.status(201).json({
-        message: 'Invoice uploaded and saved cleanly.',
+        message: 'Invoice uploaded and structured data extracted cleanly.',
         invoice,
+        telemetry: {
+          provider: aiResult.provider,
+          model: aiResult.model,
+          totalTokens: aiResult.promptTokens + aiResult.completionTokens,
+          estimatedCostInr: aiResult.estimatedCostInr,
+          latencyMs: aiResult.latencyMs,
+        },
       });
     } catch (err) {
       if (req.file?.path) fs.unlink(req.file.path, () => {});

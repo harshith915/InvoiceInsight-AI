@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Cpu,
   FileText,
   FileUp,
   Search,
@@ -23,6 +24,7 @@ export function InvoicesPage() {
   const [invoices, setInvoices] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [aiUsage, setAiUsage] = useState({ runs: 0, totalTokens: 0, totalCostInr: 0, avgLatencyMs: 0 });
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1, total: 0 });
   const [workflowFilter, setWorkflowFilter] = useState('ALL');
   const [search, setSearch] = useState('');
@@ -56,9 +58,13 @@ export function InvoicesPage() {
       });
       if (targetSearch.trim()) params.set('search', targetSearch.trim());
 
-      const res = await apiRequest(`/api/invoices?${params.toString()}`);
+      const [res, usageRes] = await Promise.all([
+        apiRequest(`/api/invoices?${params.toString()}`),
+        apiRequest('/api/invoices/ai-usage'),
+      ]);
       setInvoices(res.invoices || []);
       setPagination(res.pagination || { page: 1, totalPages: 1, total: 0 });
+      if (usageRes) setAiUsage(usageRes);
     } catch (err) {
       setError(err.message || 'Failed to load invoices.');
     } finally {
@@ -102,14 +108,14 @@ export function InvoicesPage() {
       const fd = new FormData();
       fd.append('document', file);
       fd.append('workflowType', form.workflowType);
-      fd.append('invoiceNumber', form.invoiceNumber.trim());
+      if (form.invoiceNumber.trim()) fd.append('invoiceNumber', form.invoiceNumber.trim());
       fd.append('invoiceDate', form.invoiceDate);
       fd.append('category', form.category.trim() || 'General Purchases');
       if (form.supplierId) fd.append('supplierId', form.supplierId);
       if (form.workflowType === 'VERIFIED_PO' && form.purchaseOrderId) {
         fd.append('purchaseOrderId', form.purchaseOrderId);
       }
-      fd.append('taxableAmount', String(Number(form.taxableAmount) || 0));
+      if (form.taxableAmount !== '') fd.append('taxableAmount', String(Number(form.taxableAmount) || 0));
       fd.append('gstRate', String(Number(form.gstRate) || 0));
       if (form.notes.trim()) fd.append('notes', form.notes.trim());
 
@@ -118,10 +124,9 @@ export function InvoicesPage() {
         body: fd,
       });
 
+      const t = res.telemetry;
       setNotice(
-        `Uploaded "${res.invoice.invoiceNumber}" (${res.invoice.originalFileName}) via ${
-          res.invoice.workflowType === 'DIRECT' ? 'Direct Purchase Record' : 'PO Verification Queue'
-        }.`
+        `Extracted "${res.invoice.invoiceNumber}" (${res.invoice._count?.items || 1} item(s), Total ${formatInr(res.invoice.totalAmount)}) via ${t?.provider?.toUpperCase()} in ${t?.latencyMs || 0}ms.`
       );
       setFile(null);
       setForm((prev) => ({
@@ -161,17 +166,27 @@ export function InvoicesPage() {
 
   return (
     <AppLayout
-      title="Invoices & Document Upload"
-      subtitle="Upload bills directly into purchase records or link them to Purchase Orders for verification"
+      title="Invoices, AI Extraction & Upload"
+      subtitle="Upload bills directly into purchase records or extract & link them to Purchase Orders"
     >
       {error && <div className="notice-box notice-error">{error}</div>}
       {notice && <div className="notice-box notice-success">{notice}</div>}
+
+      <div className="po-summary-strip" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+          <Cpu size={15} /> AI Extraction Telemetry:
+        </span>
+        <span>Extractions Run: <strong>{aiUsage.runs}</strong></span>
+        <span>Tokens Used: <strong>{aiUsage.totalTokens.toLocaleString('en-IN')}</strong></span>
+        <span>Avg Latency: <strong>{aiUsage.avgLatencyMs} ms</strong></span>
+        <span>Est. AI Cost: <strong>₹{aiUsage.totalCostInr}</strong></span>
+      </div>
 
       <section className="dash-card">
         <div className="dash-card-header">
           <h2 className="dash-card-title">
             <FileUp size={17} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
-            Upload Supplier Invoice
+            Upload Supplier Invoice (AI Auto-Extraction Enabled)
           </h2>
           <div className="workflow-tabs">
             <button
@@ -218,12 +233,11 @@ export function InvoicesPage() {
 
           <div className="form-row-3">
             <div className="field">
-              <label className="field-label" htmlFor="invNo">Invoice Number</label>
+              <label className="field-label" htmlFor="invNo">Invoice Number (Optional — AI reads if blank)</label>
               <input
                 id="invNo"
                 className="input"
-                required
-                placeholder="e.g. INV-2026-410"
+                placeholder="Auto-extracted or e.g. INV-2026-410"
                 value={form.invoiceNumber}
                 onChange={(e) => setForm((p) => ({ ...p, invoiceNumber: e.target.value }))}
               />
@@ -258,7 +272,7 @@ export function InvoicesPage() {
                 value={form.supplierId}
                 onChange={(e) => setForm((p) => ({ ...p, supplierId: e.target.value }))}
               >
-                <option value="">-- Unassigned / Direct Vendor --</option>
+                <option value="">-- Unassigned / Auto-Read --</option>
                 {suppliers.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -268,15 +282,14 @@ export function InvoicesPage() {
             </div>
 
             <div className="field">
-              <label className="field-label" htmlFor="invTaxable">Taxable Subtotal (Rs)</label>
+              <label className="field-label" htmlFor="invTaxable">Taxable Subtotal Rs (Optional if AI reads)</label>
               <input
                 id="invTaxable"
                 type="number"
                 min="0"
                 step="0.01"
                 className="input"
-                required
-                placeholder="10000"
+                placeholder="Auto-extracted or enter amount"
                 value={form.taxableAmount}
                 onChange={(e) => setForm((p) => ({ ...p, taxableAmount: e.target.value }))}
               />
@@ -330,18 +343,20 @@ export function InvoicesPage() {
             </div>
           )}
 
-          <div className="po-summary-strip">
-            <span>Taxable: <strong>{formatInr(taxPreview.base)}</strong></span>
-            <span>GST ({form.gstRate}%): <strong>{formatInr(taxPreview.tax)}</strong></span>
-            <span>Total Bill: <strong>{formatInr(taxPreview.total)}</strong></span>
-          </div>
+          {form.taxableAmount !== '' && (
+            <div className="po-summary-strip">
+              <span>Manual Hint Subtotal: <strong>{formatInr(taxPreview.base)}</strong></span>
+              <span>GST ({form.gstRate}%): <strong>{formatInr(taxPreview.tax)}</strong></span>
+              <span>Estimated Total: <strong>{formatInr(taxPreview.total)}</strong></span>
+            </div>
+          )}
 
           <button type="submit" className="btn btn-primary" disabled={uploading}>
             {uploading
-              ? 'Uploading Bill to Secure Storage...'
+              ? 'Extracting Structured Data & Saving...'
               : form.workflowType === 'DIRECT'
-                ? 'Save Direct Invoice Record'
-                : 'Upload Invoice for Verification'}
+                ? 'Upload & Extract Direct Invoice'
+                : 'Upload & Extract for Verification'}
           </button>
         </form>
       </section>
@@ -390,8 +405,8 @@ export function InvoicesPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Invoice &amp; File</th>
-                    <th>Supplier / PO</th>
+                    <th>Invoice &amp; AI Mode</th>
+                    <th>Supplier / Items</th>
                     <th>Workflow</th>
                     <th>Total (Taxable + GST)</th>
                     <th>Status</th>
@@ -404,14 +419,15 @@ export function InvoicesPage() {
                       <td>
                         <div className="font-strong">{inv.invoiceNumber}</div>
                         <div className="sub-meta">
-                          {inv.originalFileName} ({formatKb(inv.fileSize)})
+                          {inv.originalFileName} &bull; {inv.extractionMode}
                         </div>
                       </td>
                       <td>
                         <div>{inv.supplier?.name || 'Direct Vendor'}</div>
-                        {inv.purchaseOrder?.poNumber && (
-                          <div className="sub-meta">PO: {inv.purchaseOrder.poNumber}</div>
-                        )}
+                        <div className="sub-meta">
+                          {inv._count?.items || 0} line item(s)
+                          {inv.purchaseOrder?.poNumber ? ` • PO: ${inv.purchaseOrder.poNumber}` : ''}
+                        </div>
                       </td>
                       <td>
                         <span className={`pill ${inv.workflowType === 'DIRECT' ? 'pill-teal' : 'pill-blue'}`}>
