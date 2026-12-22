@@ -17,7 +17,7 @@ export function AppLayout({ title, subtitle, children }) {
     <div className="app-shell">
       <aside className="app-sidebar">
         <div className="sidebar-brand">
-          <LiveLogoMark dark showTagline />
+          <LiveLogoMark dark={false} showTagline size="sm" />
         </div>
 
         <div className="sidebar-company-box">

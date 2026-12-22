@@ -324,6 +324,14 @@ export function ProcurementPage() {
               </button>
             </div>
 
+            <div className="po-item-labels">
+              <span>Item Name</span>
+              <span>Qty</span>
+              <span>Rate (Rs)</span>
+              <span>GST %</span>
+              <span />
+            </div>
+
             <div className="po-items-list">
               {poForm.items.map((item, idx) => (
                 <div key={idx} className="po-item-row">
@@ -465,9 +473,9 @@ export function ProcurementPage() {
                 <tbody>
                   {purchaseOrders.map((po) => (
                     <tr key={po.id}>
-                      <td className="font-strong">{po.poNumber}</td>
+                      <td className="font-strong nowrap">{po.poNumber}</td>
                       <td>{po.supplier?.name}</td>
-                      <td>{po.items?.length || 0} item(s)</td>
+                      <td className="nowrap">{po.items?.length || 0} item(s)</td>
                       <td className="font-strong">{formatInr(po.totalAmount)}</td>
                       <td>
                         <span className={`pill ${po.status === 'DISCREPANCY' ? 'pill-warn' : 'pill-ok'}`}>
