@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Cpu,
+  Eye,
   FileText,
   FileUp,
   Search,
   ShieldCheck,
   Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { AppLayout } from '../Components/common/AppLayout.jsx';
 import { apiRequest } from '../api/client.js';
@@ -19,6 +23,16 @@ const formatInr = (val) =>
   }).format(val || 0);
 
 const formatKb = (bytes) => `${Math.max(1, Math.round((bytes || 0) / 1024))} KB`;
+
+function parseTrace(jsonStr) {
+  if (!jsonStr) return [];
+  try {
+    const parsed = JSON.parse(jsonStr);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export function InvoicesPage() {
   const [invoices, setInvoices] = useState([]);
@@ -34,6 +48,9 @@ export function InvoicesPage() {
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+
+  const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [modalLoading, setModalLoading] = useState(false);
 
   const [file, setFile] = useState(null);
   const [form, setForm] = useState({
@@ -125,16 +142,14 @@ export function InvoicesPage() {
       });
 
       const t = res.telemetry;
+      const dCount = res.invoice.discrepancyCount || 0;
       setNotice(
-        `Extracted "${res.invoice.invoiceNumber}" (${res.invoice._count?.items || 1} item(s), Total ${formatInr(res.invoice.totalAmount)}) via ${t?.provider?.toUpperCase()} in ${t?.latencyMs || 0}ms.`
+        `Processed "${res.invoice.invoiceNumber}" (${res.invoice.status}${
+          dCount > 0 ? `, ${dCount} mismatch(es)` : ''
+        }) via ${t?.provider?.toUpperCase()} in ${t?.latencyMs || 0}ms.`
       );
       setFile(null);
-      setForm((prev) => ({
-        ...prev,
-        invoiceNumber: '',
-        taxableAmount: '',
-        notes: '',
-      }));
+      setForm((prev) => ({ ...prev, invoiceNumber: '', taxableAmount: '', notes: '' }));
       const inputEl = document.getElementById('invoiceFileInput');
       if (inputEl) inputEl.value = '';
       setPage(1);
@@ -146,12 +161,59 @@ export function InvoicesPage() {
     }
   }
 
+  async function openInspectModal(invoiceId) {
+    setModalLoading(true);
+    setError('');
+    try {
+      const res = await apiRequest(`/api/invoices/${invoiceId}`);
+      setSelectedInvoice(res.invoice);
+    } catch (err) {
+      setError(err.message || 'Could not load invoice details.');
+    } finally {
+      setModalLoading(false);
+    }
+  }
+
+  async function handleResolveDiscrepancy(invoiceId, discId) {
+    setModalLoading(true);
+    try {
+      const res = await apiRequest(`/api/invoices/${invoiceId}/discrepancies/${discId}/resolve`, {
+        method: 'PATCH',
+      });
+      setSelectedInvoice(res.invoice);
+      setNotice(`Discrepancy resolved. Invoice status: ${res.invoice.status}.`);
+      await loadInvoices(page, workflowFilter, search);
+    } catch (err) {
+      setError(err.message || 'Failed to resolve discrepancy.');
+    } finally {
+      setModalLoading(false);
+    }
+  }
+
+  async function handleUpdateStatus(invoiceId, nextStatus) {
+    setModalLoading(true);
+    try {
+      const res = await apiRequest(`/api/invoices/${invoiceId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      setSelectedInvoice(res.invoice);
+      setNotice(`Invoice "${res.invoice.invoiceNumber}" updated to ${nextStatus}.`);
+      await loadInvoices(page, workflowFilter, search);
+    } catch (err) {
+      setError(err.message || 'Could not update invoice status.');
+    } finally {
+      setModalLoading(false);
+    }
+  }
+
   async function handleDelete(inv) {
     setNotice('');
     setError('');
     try {
       await apiRequest(`/api/invoices/${inv.id}`, { method: 'DELETE' });
       setNotice(`Removed invoice "${inv.invoiceNumber}".`);
+      if (selectedInvoice?.id === inv.id) setSelectedInvoice(null);
       await loadInvoices(page, workflowFilter, search);
     } catch (err) {
       setError(err.message || 'Could not remove invoice.');
@@ -164,10 +226,12 @@ export function InvoicesPage() {
     loadInvoices(1, workflowFilter, search);
   }
 
+  const traceSteps = parseTrace(selectedInvoice?.toolTraceJson);
+
   return (
     <AppLayout
-      title="Invoices, AI Extraction & Upload"
-      subtitle="Upload bills directly into purchase records or extract & link them to Purchase Orders"
+      title="Invoices, AI Extraction & Verification"
+      subtitle="Upload bills, verify against Purchase Orders, inspect AI tool logs, and resolve mismatches"
     >
       {error && <div className="notice-box notice-error">{error}</div>}
       {notice && <div className="notice-box notice-success">{notice}</div>}
@@ -186,7 +250,7 @@ export function InvoicesPage() {
         <div className="dash-card-header">
           <h2 className="dash-card-title">
             <FileUp size={17} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
-            Upload Supplier Invoice (AI Auto-Extraction Enabled)
+            Upload Supplier Invoice
           </h2>
           <div className="workflow-tabs">
             <button
@@ -322,7 +386,7 @@ export function InvoicesPage() {
                   value={form.purchaseOrderId}
                   onChange={(e) => setForm((p) => ({ ...p, purchaseOrderId: e.target.value }))}
                 >
-                  <option value="">-- Select Open Purchase Order --</option>
+                  <option value="">-- Auto-Match or Select Open PO --</option>
                   {purchaseOrders.map((po) => (
                     <option key={po.id} value={po.id}>
                       {po.poNumber} ({po.supplier?.name} — {formatInr(po.totalAmount)})
@@ -353,10 +417,10 @@ export function InvoicesPage() {
 
           <button type="submit" className="btn btn-primary" disabled={uploading}>
             {uploading
-              ? 'Extracting Structured Data & Saving...'
+              ? 'Extracting & Running Verification Tools...'
               : form.workflowType === 'DIRECT'
                 ? 'Upload & Extract Direct Invoice'
-                : 'Upload & Extract for Verification'}
+                : 'Upload, Extract & Verify Against PO'}
           </button>
         </form>
       </section>
@@ -410,7 +474,7 @@ export function InvoicesPage() {
                     <th>Workflow</th>
                     <th>Total (Taxable + GST)</th>
                     <th>Status</th>
-                    <th>Action</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -425,7 +489,7 @@ export function InvoicesPage() {
                       <td>
                         <div>{inv.supplier?.name || 'Direct Vendor'}</div>
                         <div className="sub-meta">
-                          {inv._count?.items || 0} line item(s)
+                          {inv._count?.items || 0} item(s)
                           {inv.purchaseOrder?.poNumber ? ` • PO: ${inv.purchaseOrder.poNumber}` : ''}
                         </div>
                       </td>
@@ -441,11 +505,19 @@ export function InvoicesPage() {
                         </div>
                       </td>
                       <td>
-                        <span className={`pill ${inv.status === 'DISCREPANCY' ? 'pill-warn' : 'pill-ok'}`}>
+                        <span className={`pill ${inv.status === 'DISCREPANCY' || inv.status === 'REJECTED' ? 'pill-warn' : 'pill-ok'}`}>
                           {inv.status}
                         </span>
                       </td>
-                      <td>
+                      <td className="nowrap">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => openInspectModal(inv.id)}
+                          style={{ marginRight: 6 }}
+                        >
+                          <Eye size={14} /> Inspect
+                        </button>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm btn-icon-danger"
@@ -489,6 +561,158 @@ export function InvoicesPage() {
           <p className="empty-note">No invoices match this filter yet. Upload your first bill above!</p>
         )}
       </section>
+
+      {selectedInvoice && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Invoice inspection">
+          <div className="modal-card">
+            <div className="modal-header">
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>
+                  Inspect Bill: {selectedInvoice.invoiceNumber}
+                </h2>
+                <div style={{ fontSize: 12.5, color: 'var(--dark-secondary-text)', marginTop: 2 }}>
+                  {selectedInvoice.supplier?.name || 'Direct Vendor'} &bull;{' '}
+                  {selectedInvoice.purchaseOrder?.poNumber
+                    ? `Linked to ${selectedInvoice.purchaseOrder.poNumber}`
+                    : 'Direct Record (No PO)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-dark btn-sm"
+                onClick={() => setSelectedInvoice(null)}
+              >
+                <X size={15} /> Close
+              </button>
+            </div>
+
+            <div className="modal-body">
+              {selectedInvoice.aiSummary && (
+                <div className="po-summary-strip" style={{ marginBottom: 0 }}>
+                  <span><strong>AI Summary:</strong> {selectedInvoice.aiSummary}</span>
+                </div>
+              )}
+
+              <div>
+                <h3 className="modal-section-title">Extracted Line Items ({selectedInvoice.items?.length || 0})</h3>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th>Qty</th>
+                        <th>Unit Price</th>
+                        <th>GST</th>
+                        <th>Line Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(selectedInvoice.items || []).map((item) => (
+                        <tr key={item.id}>
+                          <td className="font-strong">{item.itemName}</td>
+                          <td>{item.invoicedQty} {item.unit}</td>
+                          <td>{formatInr(item.unitPrice)}</td>
+                          <td>{item.gstRate}% ({formatInr(item.taxAmount)})</td>
+                          <td className="font-strong">{formatInr(item.lineTotal)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="modal-section-title">
+                  Discrepancies &amp; Verification Findings ({selectedInvoice.discrepancies?.length || 0})
+                </h3>
+                {selectedInvoice.discrepancies?.length ? (
+                  <div className="alert-stack">
+                    {selectedInvoice.discrepancies.map((d) => (
+                      <div
+                        key={d.id}
+                        className="alert-item"
+                        style={
+                          d.resolved
+                            ? { background: '#ECFDF5', borderColor: '#A7F3D0' }
+                            : undefined
+                        }
+                      >
+                        <div className="alert-top">
+                          <span className="alert-type" style={d.resolved ? { color: '#15803D' } : undefined}>
+                            {d.resolved ? <CheckCircle2 size={14} /> : <AlertTriangle size={14} />}
+                            {d.type} — {d.itemName}
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span className="alert-impact" style={d.resolved ? { color: '#15803D' } : undefined}>
+                              {formatInr(d.financialImpact)}
+                            </span>
+                            {!d.resolved ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={modalLoading}
+                                onClick={() => handleResolveDiscrepancy(selectedInvoice.id, d.id)}
+                              >
+                                Mark Resolved
+                              </button>
+                            ) : (
+                              <span className="pill pill-ok">Resolved by {d.resolvedBy || 'Admin'}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="alert-note" style={d.resolved ? { color: '#166534' } : undefined}>
+                          Expected: <strong>{d.expectedValue}</strong> | Actual: <strong>{d.actualValue}</strong> — {d.note}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="empty-clean">
+                    <CheckCircle2 size={18} />
+                    <span>No discrepancies flagged on this invoice.</span>
+                  </div>
+                )}
+              </div>
+
+              {traceSteps.length > 0 && (
+                <div>
+                  <h3 className="modal-section-title">Verification Tool Execution Trace</h3>
+                  <div className="trace-list">
+                    {traceSteps.map((step, idx) => (
+                      <div key={idx} className="trace-step">
+                        <strong>{idx + 1}. {step.tool}</strong> — {step.outputSummary}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="modal-actions">
+                <span className="pill pill-blue">Current Status: {selectedInvoice.status}</span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={modalLoading}
+                    onClick={() => handleUpdateStatus(selectedInvoice.id, 'REJECTED')}
+                  >
+                    Reject Bill
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ width: 'auto', marginTop: 0 }}
+                    disabled={modalLoading}
+                    onClick={() => handleUpdateStatus(selectedInvoice.id, 'APPROVED')}
+                  >
+                    Approve Bill
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </AppLayout>
   );
 }

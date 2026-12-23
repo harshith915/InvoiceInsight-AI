@@ -8,6 +8,7 @@ import prisma from '../db/prisma.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errorHandler.js';
 import { extractStructuredInvoice } from '../services/aiProvider.js';
+import { runVerificationTools } from '../services/aiTools.js';
 
 const UPLOAD_DIR = path.resolve('server/uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -32,9 +33,7 @@ const upload = multer({
   }),
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME.has(file.mimetype)) {
-      return cb(null, true);
-    }
+    if (ALLOWED_MIME.has(file.mimetype)) return cb(null, true);
     return cb(new ApiError(400, 'Unsupported file type. Upload PDF, JPG, PNG, WEBP, TXT, CSV, or JSON.'));
   },
 });
@@ -51,20 +50,23 @@ const uploadBodySchema = z.object({
   notes: z.string().trim().optional().default(''),
 });
 
+const patchInvoiceSchema = z.object({
+  status: z.enum(['RECORDED', 'VERIFIED', 'NEEDS_REVIEW', 'DISCREPANCY', 'APPROVED', 'REJECTED']).optional(),
+  aiSummary: z.string().trim().max(1000).optional(),
+});
+
 export function createInvoicesRouter() {
   const router = Router();
   router.use(requireAdmin);
 
   router.get('/ai-usage', async (req, res, next) => {
     try {
-      const companyId = req.user.companyId;
       const agg = await prisma.aiUsageLog.aggregate({
-        where: { companyId },
+        where: { companyId: req.user.companyId },
         _count: { id: true },
         _sum: { totalTokens: true, estimatedCostInr: true },
         _avg: { latencyMs: true },
       });
-
       res.status(200).json({
         runs: agg._count.id || 0,
         totalTokens: agg._sum.totalTokens || 0,
@@ -107,6 +109,7 @@ export function createInvoicesRouter() {
             supplier: { select: { id: true, name: true } },
             purchaseOrder: { select: { id: true, poNumber: true } },
             items: true,
+            discrepancies: true,
             _count: { select: { items: true, discrepancies: true } },
           },
           orderBy: { invoiceDate: 'desc' },
@@ -117,13 +120,29 @@ export function createInvoicesRouter() {
 
       res.status(200).json({
         invoices,
-        pagination: {
-          page,
-          limit,
-          total,
-          totalPages: Math.max(1, Math.ceil(total / limit)),
+        pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get('/:id', async (req, res, next) => {
+    try {
+      const invoice = await prisma.invoice.findFirst({
+        where: { id: req.params.id, companyId: req.user.companyId },
+        include: {
+          supplier: true,
+          purchaseOrder: { include: { items: true } },
+          items: true,
+          discrepancies: { orderBy: { createdAt: 'asc' } },
+          aiUsageLogs: { orderBy: { createdAt: 'desc' }, take: 5 },
         },
       });
+      if (!invoice) {
+        return next(new ApiError(404, 'Invoice not found in your company workspace.'));
+      }
+      res.status(200).json({ invoice });
     } catch (err) {
       return next(err);
     }
@@ -132,7 +151,7 @@ export function createInvoicesRouter() {
   router.post('/upload', upload.single('document'), async (req, res, next) => {
     try {
       if (!req.file) {
-        return next(new ApiError(400, 'Please select an invoice file to upload (PDF, JPG, PNG, TXT, or CSV).'));
+        return next(new ApiError(400, 'Please select an invoice file to upload.'));
       }
 
       const data = uploadBodySchema.parse(req.body);
@@ -160,7 +179,6 @@ export function createInvoicesRouter() {
         if (!validSupplier && validPo.supplier) validSupplier = validPo.supplier;
       }
 
-      // Run AI / Fallback Structured Extraction (with token & cost telemetry)
       const aiResult = await extractStructuredInvoice({
         filePath: req.file.path,
         fileName: req.file.originalname,
@@ -186,7 +204,22 @@ export function createInvoicesRouter() {
       });
       if (duplicate) {
         fs.unlink(req.file.path, () => {});
-        return next(new ApiError(409, `Invoice "${finalInvoiceNumber}" is already uploaded in your workspace.`));
+        return next(new ApiError(409, `Invoice "${finalInvoiceNumber}" already exists in your workspace.`));
+      }
+
+      const verifyResult = await runVerificationTools(prisma, {
+        companyId,
+        workflowType: data.workflowType,
+        purchaseOrderId: validPo?.id || null,
+        extracted: ext,
+      });
+
+      const linkedPoId = validPo?.id || verifyResult.po?.id || null;
+      const linkedSupplierId = validSupplier?.id || verifyResult.po?.supplierId || null;
+
+      let computedStatus = 'RECORDED';
+      if (data.workflowType === 'VERIFIED_PO') {
+        computedStatus = verifyResult.discrepancies.length > 0 ? 'DISCREPANCY' : 'VERIFIED';
       }
 
       const parsedDate = new Date(data.invoiceDate || ext.invoiceDate);
@@ -219,14 +252,14 @@ export function createInvoicesRouter() {
         const created = await tx.invoice.create({
           data: {
             companyId,
-            supplierId: validSupplier?.id || null,
-            purchaseOrderId: validPo?.id || null,
+            supplierId: linkedSupplierId,
+            purchaseOrderId: linkedPoId,
             createdById: req.user.id,
             invoiceNumber: finalInvoiceNumber,
             invoiceDate,
             workflowType: data.workflowType,
             category: ext.category || data.category,
-            status: data.workflowType === 'DIRECT' ? 'RECORDED' : 'NEEDS_REVIEW',
+            status: computedStatus,
             originalFileName: req.file.originalname,
             storedFileName: req.file.filename,
             mimeType: req.file.mimetype,
@@ -236,18 +269,31 @@ export function createInvoicesRouter() {
             sgst: Number(ext.sgst.toFixed(2)),
             igst: Number(ext.igst.toFixed(2)),
             totalAmount: Number(ext.totalAmount.toFixed(2)),
+            discrepancyCount: verifyResult.discrepancies.length,
             extractionMode,
-            aiSummary: data.notes || ext.summary || 'Structured invoice extracted cleanly.',
+            aiSummary: data.notes || ext.summary || 'Structured invoice extracted and verified.',
             extractedJson: JSON.stringify(ext),
+            toolTraceJson: JSON.stringify(verifyResult.toolTrace),
             items: { create: mappedItems },
+            discrepancies: verifyResult.discrepancies.length
+              ? { create: verifyResult.discrepancies }
+              : undefined,
           },
           include: {
             supplier: { select: { id: true, name: true } },
             purchaseOrder: { select: { id: true, poNumber: true } },
             items: true,
+            discrepancies: true,
             _count: { select: { items: true, discrepancies: true } },
           },
         });
+
+        if (linkedPoId && data.workflowType === 'VERIFIED_PO') {
+          await tx.purchaseOrder.update({
+            where: { id: linkedPoId },
+            data: { status: verifyResult.discrepancies.length > 0 ? 'DISCREPANCY' : 'MATCHED' },
+          });
+        }
 
         await tx.aiUsageLog.create({
           data: {
@@ -269,7 +315,7 @@ export function createInvoicesRouter() {
       });
 
       res.status(201).json({
-        message: 'Invoice uploaded and structured data extracted cleanly.',
+        message: 'Invoice uploaded, extracted, and verified.',
         invoice,
         telemetry: {
           provider: aiResult.provider,
@@ -281,6 +327,97 @@ export function createInvoicesRouter() {
       });
     } catch (err) {
       if (req.file?.path) fs.unlink(req.file.path, () => {});
+      return next(err);
+    }
+  });
+
+  router.patch('/:id', async (req, res, next) => {
+    try {
+      const updates = patchInvoiceSchema.parse(req.body);
+      const existing = await prisma.invoice.findFirst({
+        where: { id: req.params.id, companyId: req.user.companyId },
+      });
+      if (!existing) {
+        return next(new ApiError(404, 'Invoice not found in your company workspace.'));
+      }
+
+      const invoice = await prisma.invoice.update({
+        where: { id: existing.id },
+        data: {
+          ...(updates.status ? { status: updates.status } : {}),
+          ...(updates.aiSummary !== undefined ? { aiSummary: updates.aiSummary } : {}),
+        },
+        include: {
+          supplier: true,
+          purchaseOrder: { include: { items: true } },
+          items: true,
+          discrepancies: { orderBy: { createdAt: 'asc' } },
+          aiUsageLogs: { orderBy: { createdAt: 'desc' }, take: 5 },
+        },
+      });
+
+      res.status(200).json({ invoice });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.patch('/:id/discrepancies/:discId/resolve', async (req, res, next) => {
+    try {
+      const companyId = req.user.companyId;
+      const invoice = await prisma.invoice.findFirst({
+        where: { id: req.params.id, companyId },
+      });
+      if (!invoice) {
+        return next(new ApiError(404, 'Invoice not found in your workspace.'));
+      }
+
+      const disc = await prisma.discrepancy.findFirst({
+        where: { id: req.params.discId, invoiceId: invoice.id },
+      });
+      if (!disc) {
+        return next(new ApiError(404, 'Discrepancy record not found.'));
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        await tx.discrepancy.update({
+          where: { id: disc.id },
+          data: {
+            resolved: true,
+            resolvedBy: req.user.name,
+            resolvedAt: new Date(),
+          },
+        });
+
+        const remaining = await tx.discrepancy.count({
+          where: { invoiceId: invoice.id, resolved: false },
+        });
+
+        const nextStatus = remaining === 0 && invoice.status === 'DISCREPANCY' ? 'VERIFIED' : invoice.status;
+        const savedInvoice = await tx.invoice.update({
+          where: { id: invoice.id },
+          data: { status: nextStatus },
+          include: {
+            supplier: true,
+            purchaseOrder: { include: { items: true } },
+            items: true,
+            discrepancies: { orderBy: { createdAt: 'asc' } },
+            aiUsageLogs: { orderBy: { createdAt: 'desc' }, take: 5 },
+          },
+        });
+
+        if (remaining === 0 && invoice.purchaseOrderId) {
+          await tx.purchaseOrder.update({
+            where: { id: invoice.purchaseOrderId },
+            data: { status: 'MATCHED' },
+          });
+        }
+
+        return savedInvoice;
+      });
+
+      res.status(200).json({ invoice: updated });
+    } catch (err) {
       return next(err);
     }
   });
