@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { Building2, ClipboardList, FileText, LayoutDashboard, LogOut, ShieldCheck } from 'lucide-react';
+import { BarChart3, Building2, ClipboardList, FileText, LayoutDashboard, LogOut, ShieldCheck } from 'lucide-react';
+
 import { LiveLogoMark } from './LiveLogo.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -52,6 +53,14 @@ export function AppLayout({ title, subtitle, children }) {
           >
             <FileText size={17} />
             <span>Invoices &amp; Upload</span>
+              <NavLink
+            to="/reports"
+            className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+          >
+            <BarChart3 size={17} />
+            <span>Reports &amp; GST</span>
+          </NavLink>
+
           </NavLink>
         </nav>
 
