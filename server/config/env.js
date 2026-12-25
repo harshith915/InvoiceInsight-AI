@@ -8,13 +8,13 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   CLIENT_ORIGIN: z.string().default('http://localhost:5000,http://localhost:5173'),
   JWT_SECRET: z.string().min(8).default('invoiceinsight-dev-secret-key-2026'),
-  JWT_SECRET: z.string().min(8).default('invoiceinsight-dev-secret-key-2026'),
   JWT_EXPIRES_IN: z.string().default('7d'),
   AI_PROVIDER: z.enum(['auto', 'gemini', 'openai', 'deterministic']).default('auto'),
   GEMINI_API_KEY: z.string().optional().default(''),
   OPENAI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
+  MONGODB_URI: z.string().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);

@@ -4,6 +4,8 @@ import { createDashboardRouter } from './routes/dashboard.js';
 import { createProcurementRouter } from './routes/procurement.js';
 import { createInvoicesRouter } from './routes/invoices.js';
 import { createReportsRouter } from './routes/reports.js';
+import { createAuditLogsRouter } from './routes/auditLogs.js';
+import { isMongoConnected } from './db/mongo.js';
 import cors from 'cors';
 import helmet from 'helmet';
 import env, { getActiveAiProvider } from './config/env.js';
@@ -34,6 +36,7 @@ export function createApp() {
         status: 'ok',
         service: 'InvoiceInsight AI API',
         database: 'connected',
+        mongo: isMongoConnected() ? 'connected' : 'standby',
         aiProvider: getActiveAiProvider(),
         environment: env.NODE_ENV,
         timestamp: new Date().toISOString(),
@@ -50,6 +53,7 @@ export function createApp() {
   app.use('/api/dashboard', createDashboardRouter());
   app.use('/api/invoices', createInvoicesRouter());
   app.use('/api/reports', createReportsRouter());
+  app.use('/api/audit-logs', createAuditLogsRouter());
   app.use('/api', createProcurementRouter());
   app.use(notFound);
   app.use(errorHandler);

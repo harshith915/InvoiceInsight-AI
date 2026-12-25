@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAdmin } from '../middleware/auth.js';
+import { recordAuditEvent } from '../models/AuditLog.js';
 import {
   buildExcelReportBuffer,
   buildPdfReportBuffer,
@@ -36,6 +37,24 @@ export function createReportsRouter() {
       const buffer = await buildExcelReportBuffer(report);
       const stamp = new Date().toISOString().slice(0, 10);
 
+      void recordAuditEvent({
+        companyId: req.user.companyId,
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        actorName: req.user.name,
+        action: 'REPORT_EXPORTED',
+        entityType: 'REPORT',
+        entityId: `excel-${stamp}`,
+        summary: `Exported Excel report (${report.totals.invoiceCount} invoices)`,
+        metadata: {
+          format: 'xlsx',
+          workflow: filters.workflow,
+          status: filters.status,
+          month: filters.month,
+          invoiceCount: report.totals.invoiceCount,
+        },
+      });
+
       res.setHeader(
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -54,6 +73,24 @@ export function createReportsRouter() {
       const report = await getFullReportPayload(req.user.companyId, filters);
       const buffer = await buildPdfReportBuffer(report);
       const stamp = new Date().toISOString().slice(0, 10);
+
+      void recordAuditEvent({
+        companyId: req.user.companyId,
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        actorName: req.user.name,
+        action: 'REPORT_EXPORTED',
+        entityType: 'REPORT',
+        entityId: `pdf-${stamp}`,
+        summary: `Exported PDF report (${report.totals.invoiceCount} invoices)`,
+        metadata: {
+          format: 'pdf',
+          workflow: filters.workflow,
+          status: filters.status,
+          month: filters.month,
+          invoiceCount: report.totals.invoiceCount,
+        },
+      });
 
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="InvoiceInsight_Report_${stamp}.pdf"`);

@@ -9,6 +9,7 @@ import { requireAdmin } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errorHandler.js';
 import { extractStructuredInvoice } from '../services/aiProvider.js';
 import { runVerificationTools } from '../services/aiTools.js';
+import { recordAuditEvent } from '../models/AuditLog.js';
 
 const UPLOAD_DIR = path.resolve('server/uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -314,6 +315,25 @@ export function createInvoicesRouter() {
         return created;
       });
 
+      void recordAuditEvent({
+        companyId,
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        actorName: req.user.name,
+        action: 'INVOICE_UPLOADED',
+        entityType: 'INVOICE',
+        entityId: invoice.id,
+        summary: `Uploaded ${invoice.invoiceNumber} (${invoice.workflowType} -> ${invoice.status})`,
+        metadata: {
+          invoiceNumber: invoice.invoiceNumber,
+          workflowType: invoice.workflowType,
+          status: invoice.status,
+          discrepancyCount: invoice.discrepancyCount,
+          provider: aiResult.provider,
+          latencyMs: aiResult.latencyMs,
+        },
+      });
+
       res.status(201).json({
         message: 'Invoice uploaded, extracted, and verified.',
         invoice,
@@ -354,6 +374,18 @@ export function createInvoicesRouter() {
           discrepancies: { orderBy: { createdAt: 'asc' } },
           aiUsageLogs: { orderBy: { createdAt: 'desc' }, take: 5 },
         },
+      });
+
+      void recordAuditEvent({
+        companyId: req.user.companyId,
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        actorName: req.user.name,
+        action: 'INVOICE_STATUS_UPDATED',
+        entityType: 'INVOICE',
+        entityId: invoice.id,
+        summary: `Updated invoice ${invoice.invoiceNumber} status to ${invoice.status}`,
+        metadata: { invoiceNumber: invoice.invoiceNumber, status: invoice.status },
       });
 
       res.status(200).json({ invoice });
@@ -414,6 +446,23 @@ export function createInvoicesRouter() {
         }
 
         return savedInvoice;
+      });
+
+      void recordAuditEvent({
+        companyId,
+        actorId: req.user.id,
+        actorEmail: req.user.email,
+        actorName: req.user.name,
+        action: 'DISCREPANCY_RESOLVED',
+        entityType: 'INVOICE',
+        entityId: updated.id,
+        summary: `Resolved ${disc.type} (${disc.itemName}) on ${updated.invoiceNumber} -> ${updated.status}`,
+        metadata: {
+          invoiceNumber: updated.invoiceNumber,
+          discrepancyType: disc.type,
+          financialImpact: disc.financialImpact,
+          nextStatus: updated.status,
+        },
       });
 
       res.status(200).json({ invoice: updated });

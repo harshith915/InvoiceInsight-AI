@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage.jsx';
 import { ProcurementPage } from './pages/ProcurementPage.jsx';
 import { InvoicesPage } from './pages/InvoicesPage.jsx';
 import { ReportsPage } from './pages/ReportsPage.jsx';
+import { AuditTrailPage } from './pages/AuditTrailPage.jsx';
 
 const INTRO_KEY = 'invoiceinsight_intro_seen';
 
@@ -78,6 +79,14 @@ export default function App() {
             element={
               <ProtectedRoute>
                 <ReportsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/audit"
+            element={
+              <ProtectedRoute>
+                <AuditTrailPage />
               </ProtectedRoute>
             }
           />
