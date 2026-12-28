@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { BarChart3, Building2, ClipboardList, FileText, History, LayoutDashboard, LogOut, ShieldCheck } from 'lucide-react';
+import { BarChart3, Building2, ClipboardList, FileText, History, LayoutDashboard, LogOut, ShieldCheck, Sparkles } from 'lucide-react';
 
 import { LiveLogoMark } from './LiveLogo.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -67,6 +67,13 @@ export function AppLayout({ title, subtitle, children }) {
           >
             <History size={17} />
             <span>Audit Trail (Mongo)</span>
+          </NavLink>
+          <NavLink
+            to="/assistant"
+            className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
+          >
+            <Sparkles size={17} />
+            <span>AI Knowledge Q&amp;A</span>
           </NavLink>
         </nav>
 
