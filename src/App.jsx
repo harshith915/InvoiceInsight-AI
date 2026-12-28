@@ -8,7 +8,7 @@ import { ProcurementPage } from './pages/ProcurementPage.jsx';
 import { InvoicesPage } from './pages/InvoicesPage.jsx';
 import { ReportsPage } from './pages/ReportsPage.jsx';
 import { AuditTrailPage } from './pages/AuditTrailPage.jsx';
-
+import { AssistantPage } from './pages/AssistantPage.jsx';
 const INTRO_KEY = 'invoiceinsight_intro_seen';
 
 function ProtectedRoute({ children }) {
@@ -90,6 +90,15 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+                    <Route
+            path="/assistant"
+            element={
+              <ProtectedRoute>
+                <AssistantPage />
+              </ProtectedRoute>
+            }
+          />
+
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

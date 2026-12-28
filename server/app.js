@@ -5,6 +5,7 @@ import { createProcurementRouter } from './routes/procurement.js';
 import { createInvoicesRouter } from './routes/invoices.js';
 import { createReportsRouter } from './routes/reports.js';
 import { createAuditLogsRouter } from './routes/auditLogs.js';
+import { createRagRouter } from './routes/rag.js';
 import { isMongoConnected } from './db/mongo.js';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -54,6 +55,7 @@ export function createApp() {
   app.use('/api/invoices', createInvoicesRouter());
   app.use('/api/reports', createReportsRouter());
   app.use('/api/audit-logs', createAuditLogsRouter());
+  app.use('/api/rag', createRagRouter());
   app.use('/api', createProcurementRouter());
   app.use(notFound);
   app.use(errorHandler);
