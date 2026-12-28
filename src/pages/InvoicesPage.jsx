@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -48,6 +48,8 @@ export function InvoicesPage() {
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [streamSteps, setStreamSteps] = useState([]);
+  const abortRef = useRef(null);
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [modalLoading, setModalLoading] = useState(false);
@@ -96,6 +98,10 @@ export function InvoicesPage() {
         setPurchaseOrders(poRes.purchaseOrders || []);
       })
       .catch(() => {});
+
+    return () => {
+      abortRef.current?.abort();
+    };
   }, []);
 
   useEffect(() => {
@@ -120,7 +126,11 @@ export function InvoicesPage() {
       return;
     }
 
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
     setUploading(true);
+    setStreamSteps(buildInitialAgentSteps());
+
     try {
       const fd = new FormData();
       fd.append('document', file);
@@ -136,15 +146,56 @@ export function InvoicesPage() {
       fd.append('gstRate', String(Number(form.gstRate) || 0));
       if (form.notes.trim()) fd.append('notes', form.notes.trim());
 
-      const res = await apiRequest('/api/invoices/upload', {
+      const token = localStorage.getItem('invoiceinsight_token');
+      const response = await fetch('/api/invoices/upload-stream', {
         method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,
+        signal: abortRef.current.signal,
       });
 
-      const t = res.telemetry;
-      const dCount = res.invoice.discrepancyCount || 0;
+      if (!response.ok || !response.body) {
+        const errBody = await response.json().catch(() => null);
+        throw new Error(errBody?.error || `Upload stream failed (${response.status})`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let finalPayload = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const { events, remainder } = parseSseBlocks(buffer);
+        buffer = remainder;
+
+        for (const evt of events) {
+          if (evt.event === 'step') {
+            setStreamSteps((prev) =>
+              prev.map((s) =>
+                s.stage === evt.data.stage
+                  ? { ...s, status: evt.data.status, message: evt.data.message, detail: evt.data.detail || '' }
+                  : s
+              )
+            );
+          } else if (evt.event === 'complete') {
+            finalPayload = evt.data;
+          } else if (evt.event === 'error') {
+            throw new Error(evt.data?.error || 'Verification stream error.');
+          }
+        }
+      }
+
+      if (!finalPayload?.invoice) {
+        throw new Error('Verification stream ended before invoice confirmation.');
+      }
+
+      const t = finalPayload.telemetry;
+      const dCount = finalPayload.invoice.discrepancyCount || 0;
       setNotice(
-        `Processed "${res.invoice.invoiceNumber}" (${res.invoice.status}${
+        `Processed "${finalPayload.invoice.invoiceNumber}" (${finalPayload.invoice.status}${
           dCount > 0 ? `, ${dCount} mismatch(es)` : ''
         }) via ${t?.provider?.toUpperCase()} in ${t?.latencyMs || 0}ms.`
       );
@@ -155,7 +206,11 @@ export function InvoicesPage() {
       setPage(1);
       await loadInvoices(1, workflowFilter, search);
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       setError(err.message || 'Upload failed. Please verify inputs.');
+      setStreamSteps((prev) =>
+        prev.map((s) => (s.status === 'running' ? { ...s, status: 'error', detail: err.message } : s))
+      );
     } finally {
       setUploading(false);
     }
@@ -417,11 +472,32 @@ export function InvoicesPage() {
 
           <button type="submit" className="btn btn-primary" disabled={uploading}>
             {uploading
-              ? 'Extracting & Running Verification Tools...'
+              ? 'Streaming AI Verification Steps...'
               : form.workflowType === 'DIRECT'
                 ? 'Upload & Extract Direct Invoice'
                 : 'Upload, Extract & Verify Against PO'}
           </button>
+
+          {streamSteps.length > 0 && (
+            <div className="sse-stepper" aria-live="polite" aria-label="Live AI verification progress">
+              {streamSteps.map((s) => (
+                <div key={s.stage} className={`sse-step-item ${s.status}`}>
+                  <div className="sse-step-badge">
+                    {s.status === 'done' ? (
+                      <CheckCircle2 size={14} color="#15803D" />
+                    ) : s.status === 'error' ? (
+                      <AlertTriangle size={14} color="#B91C1C" />
+                    ) : (
+                      <Cpu size={14} color={s.status === 'running' ? '#175CA8' : '#64748B'} />
+                    )}
+                    <span>Step {s.step}: {s.label}</span>
+                  </div>
+                  <div className="sse-step-msg">{s.message}</div>
+                  {s.detail && <div className="sub-meta">{s.detail}</div>}
+                </div>
+              ))}
+            </div>
+          )}
         </form>
       </section>
 
@@ -715,4 +791,45 @@ export function InvoicesPage() {
       )}
     </AppLayout>
   );
+}
+
+// Hoisted helpers called above in handleUpload()
+function buildInitialAgentSteps() {
+  return [
+    { step: 1, stage: 'EXTRACT', label: 'AI Extract', status: 'pending', message: 'Waiting to read document...', detail: '' },
+    { step: 2, stage: 'PO_LOOKUP', label: 'PO Match', status: 'pending', message: 'Waiting for PO check...', detail: '' },
+    { step: 3, stage: 'AUDIT_VERIFY', label: 'GST & Audit', status: 'pending', message: 'Waiting for tax & rate check...', detail: '' },
+    { step: 4, stage: 'PERSIST', label: 'Save & Log', status: 'pending', message: 'Waiting to save SQL + Mongo...', detail: '' },
+  ];
+}
+
+function parseSseBlocks(rawBuffer) {
+  const normalized = rawBuffer.replace(/\r\n/g, '\n');
+  const parts = normalized.split('\n\n');
+  const remainder = parts.pop() ?? '';
+  const events = [];
+
+  for (const block of parts) {
+    if (!block.trim() || block.startsWith(':')) continue;
+    let eventName = 'message';
+    const dataLines = [];
+
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+
+    if (dataLines.length > 0) {
+      try {
+        events.push({ event: eventName, data: JSON.parse(dataLines.join('\n')) });
+      } catch {
+        // Ignore partial non-JSON keepalive frames
+      }
+    }
+  }
+
+  return { events, remainder };
 }

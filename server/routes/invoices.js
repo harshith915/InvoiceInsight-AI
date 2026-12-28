@@ -7,9 +7,8 @@ import { z } from 'zod';
 import prisma from '../db/prisma.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errorHandler.js';
-import { extractStructuredInvoice } from '../services/aiProvider.js';
-import { runVerificationTools } from '../services/aiTools.js';
 import { recordAuditEvent } from '../models/AuditLog.js';
+import { runInvoiceVerificationAgent } from '../services/verificationAgent.js';
 
 const UPLOAD_DIR = path.resolve('server/uploads');
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -149,6 +148,7 @@ export function createInvoicesRouter() {
     }
   });
 
+  // Standard single-response upload endpoint (used by API clients/tests)
   router.post('/upload', upload.single('document'), async (req, res, next) => {
     try {
       if (!req.file) {
@@ -156,198 +156,82 @@ export function createInvoicesRouter() {
       }
 
       const data = uploadBodySchema.parse(req.body);
-      const companyId = req.user.companyId;
-
-      let validSupplier = null;
-      if (data.supplierId) {
-        validSupplier = await prisma.supplier.findFirst({ where: { id: data.supplierId, companyId } });
-        if (!validSupplier) {
-          fs.unlink(req.file.path, () => {});
-          return next(new ApiError(404, 'Selected supplier was not found in your company.'));
-        }
-      }
-
-      let validPo = null;
-      if (data.workflowType === 'VERIFIED_PO' && data.purchaseOrderId) {
-        validPo = await prisma.purchaseOrder.findFirst({
-          where: { id: data.purchaseOrderId, companyId },
-          include: { supplier: true },
-        });
-        if (!validPo) {
-          fs.unlink(req.file.path, () => {});
-          return next(new ApiError(404, 'Selected Purchase Order was not found in your company.'));
-        }
-        if (!validSupplier && validPo.supplier) validSupplier = validPo.supplier;
-      }
-
-      const aiResult = await extractStructuredInvoice({
-        filePath: req.file.path,
-        fileName: req.file.originalname,
-        mimeType: req.file.mimetype,
-        workflowType: data.workflowType,
-        hints: {
-          invoiceNumber: data.invoiceNumber || undefined,
-          invoiceDate: data.invoiceDate || undefined,
-          category: data.category,
-          supplierName: validSupplier?.name,
-          supplierGstin: validSupplier?.gstin,
-          poNumber: validPo?.poNumber,
-          taxableAmount: data.taxableAmount ? Number(data.taxableAmount) : undefined,
-          gstRate: data.gstRate,
-        },
-      });
-
-      const ext = aiResult.extracted;
-      const finalInvoiceNumber = (data.invoiceNumber || ext.invoiceNumber).trim();
-
-      const duplicate = await prisma.invoice.findFirst({
-        where: { companyId, invoiceNumber: finalInvoiceNumber },
-      });
-      if (duplicate) {
-        fs.unlink(req.file.path, () => {});
-        return next(new ApiError(409, `Invoice "${finalInvoiceNumber}" already exists in your workspace.`));
-      }
-
-      const verifyResult = await runVerificationTools(prisma, {
-        companyId,
-        workflowType: data.workflowType,
-        purchaseOrderId: validPo?.id || null,
-        extracted: ext,
-      });
-
-      const linkedPoId = validPo?.id || verifyResult.po?.id || null;
-      const linkedSupplierId = validSupplier?.id || verifyResult.po?.supplierId || null;
-
-      let computedStatus = 'RECORDED';
-      if (data.workflowType === 'VERIFIED_PO') {
-        computedStatus = verifyResult.discrepancies.length > 0 ? 'DISCREPANCY' : 'VERIFIED';
-      }
-
-      const parsedDate = new Date(data.invoiceDate || ext.invoiceDate);
-      const invoiceDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
-
-      const mappedItems = ext.lineItems.map((item) => {
-        const lineBase = Number(item.invoicedQty) * Number(item.unitPrice);
-        const taxAmount = item.taxAmount ?? Number(((lineBase * item.gstRate) / 100).toFixed(2));
-        const lineTotal = item.lineTotal ?? Number((lineBase + taxAmount).toFixed(2));
-        return {
-          itemName: item.itemName,
-          hsnCode: item.hsnCode || '2106',
-          unit: item.unit || 'pcs',
-          invoicedQty: Number(item.invoicedQty),
-          unitPrice: Number(item.unitPrice),
-          gstRate: Number(item.gstRate),
-          taxAmount,
-          lineTotal,
-        };
-      });
-
-      const extractionMode =
-        aiResult.provider === 'gemini'
-          ? 'GEMINI'
-          : aiResult.provider === 'openai'
-            ? 'OPENAI'
-            : 'LOCAL_DETERMINISTIC';
-
-      const invoice = await prisma.$transaction(async (tx) => {
-        const created = await tx.invoice.create({
-          data: {
-            companyId,
-            supplierId: linkedSupplierId,
-            purchaseOrderId: linkedPoId,
-            createdById: req.user.id,
-            invoiceNumber: finalInvoiceNumber,
-            invoiceDate,
-            workflowType: data.workflowType,
-            category: ext.category || data.category,
-            status: computedStatus,
-            originalFileName: req.file.originalname,
-            storedFileName: req.file.filename,
-            mimeType: req.file.mimetype,
-            fileSize: req.file.size,
-            taxableAmount: Number(ext.taxableAmount.toFixed(2)),
-            cgst: Number(ext.cgst.toFixed(2)),
-            sgst: Number(ext.sgst.toFixed(2)),
-            igst: Number(ext.igst.toFixed(2)),
-            totalAmount: Number(ext.totalAmount.toFixed(2)),
-            discrepancyCount: verifyResult.discrepancies.length,
-            extractionMode,
-            aiSummary: data.notes || ext.summary || 'Structured invoice extracted and verified.',
-            extractedJson: JSON.stringify(ext),
-            toolTraceJson: JSON.stringify(verifyResult.toolTrace),
-            items: { create: mappedItems },
-            discrepancies: verifyResult.discrepancies.length
-              ? { create: verifyResult.discrepancies }
-              : undefined,
-          },
-          include: {
-            supplier: { select: { id: true, name: true } },
-            purchaseOrder: { select: { id: true, poNumber: true } },
-            items: true,
-            discrepancies: true,
-            _count: { select: { items: true, discrepancies: true } },
-          },
-        });
-
-        if (linkedPoId && data.workflowType === 'VERIFIED_PO') {
-          await tx.purchaseOrder.update({
-            where: { id: linkedPoId },
-            data: { status: verifyResult.discrepancies.length > 0 ? 'DISCREPANCY' : 'MATCHED' },
-          });
-        }
-
-        await tx.aiUsageLog.create({
-          data: {
-            companyId,
-            userId: req.user.id,
-            invoiceId: created.id,
-            operation: 'INVOICE_EXTRACTION',
-            provider: aiResult.provider,
-            model: aiResult.model,
-            promptTokens: aiResult.promptTokens,
-            completionTokens: aiResult.completionTokens,
-            totalTokens: aiResult.promptTokens + aiResult.completionTokens,
-            estimatedCostInr: aiResult.estimatedCostInr,
-            latencyMs: aiResult.latencyMs,
-          },
-        });
-
-        return created;
-      });
-
-      void recordAuditEvent({
-        companyId,
-        actorId: req.user.id,
-        actorEmail: req.user.email,
-        actorName: req.user.name,
-        action: 'INVOICE_UPLOADED',
-        entityType: 'INVOICE',
-        entityId: invoice.id,
-        summary: `Uploaded ${invoice.invoiceNumber} (${invoice.workflowType} -> ${invoice.status})`,
-        metadata: {
-          invoiceNumber: invoice.invoiceNumber,
-          workflowType: invoice.workflowType,
-          status: invoice.status,
-          discrepancyCount: invoice.discrepancyCount,
-          provider: aiResult.provider,
-          latencyMs: aiResult.latencyMs,
-        },
+      const result = await runInvoiceVerificationAgent({
+        companyId: req.user.companyId,
+        user: req.user,
+        file: req.file,
+        data,
       });
 
       res.status(201).json({
         message: 'Invoice uploaded, extracted, and verified.',
-        invoice,
-        telemetry: {
-          provider: aiResult.provider,
-          model: aiResult.model,
-          totalTokens: aiResult.promptTokens + aiResult.completionTokens,
-          estimatedCostInr: aiResult.estimatedCostInr,
-          latencyMs: aiResult.latencyMs,
-        },
+        ...result,
       });
     } catch (err) {
       if (req.file?.path) fs.unlink(req.file.path, () => {});
       return next(err);
+    }
+  });
+
+  // Real-time Server-Sent Events (SSE) multi-step verification stream
+  router.post('/upload-stream', upload.single('document'), async (req, res, next) => {
+    let data;
+    try {
+      if (!req.file) {
+        return next(new ApiError(400, 'Please select an invoice file to upload.'));
+      }
+      data = uploadBodySchema.parse(req.body);
+    } catch (err) {
+      if (req.file?.path) fs.unlink(req.file.path, () => {});
+      return next(err);
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let clientClosed = false;
+    const sendSse = (eventName, payload) => {
+      if (!clientClosed && !res.writableEnded) {
+        res.write(formatSseFrame(eventName, payload));
+      }
+    };
+
+    // Event loop macrotask keepalive cleared cleanly on stream finish/close
+    const heartbeat = setInterval(() => {
+      if (!clientClosed && !res.writableEnded) {
+        res.write(': keepalive\n\n');
+      }
+    }, 10_000);
+
+    req.on('close', () => {
+      clientClosed = true;
+      clearInterval(heartbeat);
+    });
+
+    try {
+      const result = await runInvoiceVerificationAgent({
+        companyId: req.user.companyId,
+        user: req.user,
+        file: req.file,
+        data,
+        onProgress: (stepPayload) => sendSse('step', stepPayload),
+      });
+
+      sendSse('complete', {
+        message: 'Invoice uploaded, extracted, and verified.',
+        ...result,
+      });
+    } catch (err) {
+      if (req.file?.path) fs.unlink(req.file.path, () => {});
+      sendSse('error', {
+        error: err?.message || 'Invoice verification stream failed.',
+      });
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) res.end();
     }
   });
 
@@ -492,4 +376,9 @@ export function createInvoicesRouter() {
   });
 
   return router;
+}
+
+// Hoisted SSE formatter declared below router
+function formatSseFrame(eventName, payload) {
+  return `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
 }
