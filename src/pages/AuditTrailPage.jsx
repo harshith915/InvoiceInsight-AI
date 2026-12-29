@@ -14,6 +14,7 @@ import { apiRequest } from '../api/client.js';
 
 export function AuditTrailPage() {
   const [logs, setLogs] = useState([]);
+  const [stats, setStats] = useState({ totalLogs: 0, breakdown: [] });
   const [actionFilter, setActionFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -32,12 +33,31 @@ export function AuditTrailPage() {
   const [editingId, setEditingId] = useState(null);
   const [editNote, setEditNote] = useState('');
 
+  async function refreshStats() {
+    try {
+      const statsRes = await apiRequest('/api/audit-logs/stats');
+      setStats({
+        totalLogs: statsRes.totalLogs || 0,
+        breakdown: statsRes.breakdown || [],
+      });
+    } catch {
+      // Keep existing stats visible if background stats refresh fails
+    }
+  }
+
   async function loadLogs(selectedAction = actionFilter) {
     setLoading(true);
     setError('');
     try {
-      const res = await apiRequest(`/api/audit-logs?action=${encodeURIComponent(selectedAction)}&limit=40`);
-      setLogs(res.logs || []);
+      const [logsRes, statsRes] = await Promise.all([
+        apiRequest(`/api/audit-logs?action=${encodeURIComponent(selectedAction)}&limit=40`),
+        apiRequest('/api/audit-logs/stats'),
+      ]);
+      setLogs(logsRes.logs || []);
+      setStats({
+        totalLogs: statsRes.totalLogs || 0,
+        breakdown: statsRes.breakdown || [],
+      });
     } catch (err) {
       setError(err.message || 'Could not load MongoDB audit logs.');
     } finally {
@@ -63,6 +83,7 @@ export function AuditTrailPage() {
       setLogs((prev) => [res.log, ...prev]);
       setForm((prev) => ({ ...prev, entityId: '', summary: '', reviewNote: '', pinned: false }));
       setNotice('Created MongoDB audit entry cleanly.');
+      await refreshStats();
     } catch (err) {
       setError(err.message || 'Could not create audit entry.');
     } finally {
@@ -80,6 +101,7 @@ export function AuditTrailPage() {
       });
       setLogs((prev) => prev.map((item) => (item._id === log._id ? res.log : item)));
       setNotice(res.log.pinned ? 'Pinned audit log to top.' : 'Unpinned audit log.');
+      await refreshStats();
     } catch (err) {
       setError(err.message || 'Could not update pin state.');
     }
@@ -96,7 +118,7 @@ export function AuditTrailPage() {
       setLogs((prev) => prev.map((item) => (item._id === logId ? res.log : item)));
       setEditingId(null);
       setEditNote('');
-      setNotice('Updated MongoDB review note cleanly.');
+      setNotice('Updated MongoDB review note and recorded embedded revision.');
     } catch (err) {
       setError(err.message || 'Could not update review note.');
     }
@@ -109,6 +131,7 @@ export function AuditTrailPage() {
       await apiRequest(`/api/audit-logs/${log._id}`, { method: 'DELETE' });
       setLogs((prev) => prev.filter((item) => item._id !== log._id));
       setNotice('Deleted audit entry from MongoDB.');
+      await refreshStats();
     } catch (err) {
       setError(err.message || 'Could not delete audit entry.');
     }
@@ -122,19 +145,42 @@ export function AuditTrailPage() {
       {error && <div className="notice-box notice-error">{error}</div>}
       {notice && <div className="notice-box notice-success">{notice}</div>}
 
-      <section className="dash-card">
+      <section className="dash-card" style={{ marginBottom: 18 }}>
+        <div className="dash-card-header">
+          <h2 className="dash-card-title">
+            <Database size={17} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
+            MongoDB Aggregation Summary ({stats.totalLogs} Total Events)
+          </h2>
+          <span className="pill pill-teal">$match → $group → $sort</span>
+        </div>
+
+        {stats.breakdown.length > 0 ? (
+          <div className="po-summary-strip" style={{ flexWrap: 'wrap', gap: 12 }}>
+            {stats.breakdown.map((row) => (
+              <span key={row.action}>
+                <strong>{formatActionLabel(row.action)}:</strong> {row.totalCount} total
+                {row.pinnedCount > 0 ? ` (${row.pinnedCount} pinned)` : ''}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p className="sub-meta">No aggregated audit statistics available yet.</p>
+        )}
+      </section>
+
+      <section className="dash-card" style={{ marginBottom: 18 }}>
         <div className="dash-card-header">
           <h2 className="dash-card-title">
             <PlusCircle size={17} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
-            Log Compliance Note (MongoDB Create)
+            Log Compliance Note (MongoDB Document)
           </h2>
-          <span className="dash-badge">
-            <Database size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
-            Mongoose Collection: audit_logs
+          <span className="pill pill-teal">
+            <Database size={12} style={{ marginRight: 4 }} />
+            MongoDB CRUD
           </span>
         </div>
 
-        <form onSubmit={handleCreateLog}>
+        <form onSubmit={handleCreateLog} className="auth-form">
           <div className="form-row-3">
             <div className="field">
               <label className="field-label" htmlFor="auditAction">Action Type</label>
@@ -255,8 +301,8 @@ export function AuditTrailPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Action &amp; Actor</th>
-                  <th>Summary &amp; Review Note</th>
+                  <th>Action &amp; Embedded Actor</th>
+                  <th>Summary &amp; Embedded Revisions</th>
                   <th>Metadata</th>
                   <th>Actions</th>
                 </tr>
@@ -269,7 +315,7 @@ export function AuditTrailPage() {
                         {formatActionLabel(log.action)}
                       </span>
                       <div className="sub-meta" style={{ marginTop: 4 }}>
-                        {log.actorName} ({log.actorEmail})
+                        {(log.actor?.name || log.actorName)} ({log.actor?.email || log.actorEmail})
                       </div>
                       <div className="sub-meta">
                         {log.createdAt ? new Date(log.createdAt).toLocaleString('en-IN') : ''}
@@ -308,6 +354,15 @@ export function AuditTrailPage() {
                       ) : (
                         <div className="sub-meta" style={{ marginTop: 4 }}>
                           {log.reviewNote ? `Note: ${log.reviewNote}` : 'No review note added yet.'}
+                        </div>
+                      )}
+
+                      {Array.isArray(log.revisions) && log.revisions.length > 0 && (
+                        <div className="sub-meta" style={{ marginTop: 6 }}>
+                          <span className="pill pill-blue" style={{ fontSize: 11 }}>
+                            {log.revisions.length} embedded {log.revisions.length === 1 ? 'revision' : 'revisions'}
+                          </span>{' '}
+                          Latest by {log.revisions[log.revisions.length - 1]?.updatedBy || 'Admin'}
                         </div>
                       )}
                     </td>
