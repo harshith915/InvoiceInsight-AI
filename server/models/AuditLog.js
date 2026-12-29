@@ -14,8 +14,29 @@ const SENSITIVE_META_KEYS = new Set([
   'rawtext',
 ]);
 
+// EMBEDDING: Actor snapshot stored directly inside each AuditLog (fast single-read display)
+const actorSnapshotSchema = new mongoose.Schema(
+  {
+    userId: { type: String, required: true },
+    name: { type: String, default: 'Admin', trim: true, maxlength: 120 },
+    email: { type: String, required: true, trim: true, lowercase: true },
+  },
+  { _id: false }
+);
+
+// EMBEDDING: Inline revision trail capturing reviewer note edits inside the parent document
+const auditRevisionSchema = new mongoose.Schema(
+  {
+    note: { type: String, required: true, trim: true, maxlength: 500 },
+    updatedBy: { type: String, required: true, trim: true, lowercase: true },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const auditLogSchema = new mongoose.Schema(
   {
+    // REFERENCING: Foreign key reference back to Prisma SQL Company.id (1-to-many)
     companyId: {
       type: String,
       required: true,
@@ -36,6 +57,10 @@ const auditLogSchema = new mongoose.Schema(
       default: 'Admin',
       trim: true,
       maxlength: 120,
+    },
+    actor: {
+      type: actorSnapshotSchema,
+      default: undefined,
     },
     action: {
       type: String,
@@ -71,6 +96,10 @@ const auditLogSchema = new mongoose.Schema(
       trim: true,
       maxlength: 500,
     },
+    revisions: {
+      type: [auditRevisionSchema],
+      default: [],
+    },
     pinned: {
       type: Boolean,
       default: false,
@@ -92,22 +121,57 @@ auditLogSchema.index({ companyId: 1, pinned: -1, createdAt: -1 });
 export const AuditLog =
   mongoose.models.AuditLog || mongoose.model('AuditLog', auditLogSchema);
 
+// MongoDB Aggregation Pipeline: count & summarize activity per action for one company
+export async function getAuditStatsPipeline(companyId) {
+  const breakdown = await AuditLog.aggregate([
+    { $match: { companyId } },
+    {
+      $group: {
+        _id: '$action',
+        totalCount: { $sum: 1 },
+        pinnedCount: { $sum: { $cond: ['$pinned', 1, 0] } },
+        latestAt: { $max: '$createdAt' },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        action: '$_id',
+        totalCount: 1,
+        pinnedCount: 1,
+        latestAt: 1,
+      },
+    },
+    { $sort: { totalCount: -1, action: 1 } },
+  ]);
+
+  const totalLogs = breakdown.reduce((sum, row) => sum + row.totalCount, 0);
+  return { totalLogs, breakdown };
+}
+
 // Calls hoisted helper sanitizeAuditMetadata declared below
 export async function recordAuditEvent(payload) {
   try {
     const connected = isMongoConnected() || (await connectMongo());
     if (!connected) return null;
 
+    const noteText = String(payload.reviewNote || '').slice(0, 500);
     return await AuditLog.create({
       companyId: payload.companyId,
       actorId: payload.actorId,
       actorEmail: payload.actorEmail,
       actorName: payload.actorName || 'Admin',
+      actor: {
+        userId: payload.actorId,
+        name: payload.actorName || 'Admin',
+        email: payload.actorEmail,
+      },
       action: payload.action,
       entityType: payload.entityType || 'WORKSPACE',
       entityId: payload.entityId || '',
       summary: String(payload.summary || '').slice(0, 500),
-      reviewNote: String(payload.reviewNote || '').slice(0, 500),
+      reviewNote: noteText,
+      revisions: noteText ? [{ note: noteText, updatedBy: payload.actorEmail }] : [],
       pinned: Boolean(payload.pinned),
       metadata: sanitizeAuditMetadata(payload.metadata),
     });

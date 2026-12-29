@@ -9,17 +9,41 @@ import {
   verifyPassword,
 } from '../middleware/auth.js';
 
+const cleanTextField = (minLen, msg) =>
+  z
+    .string()
+    .transform((val) => sanitizeText(val))
+    .refine((val) => val.length >= minLen, { message: msg });
+
+const safeEmailField = z
+  .string()
+  .transform((val) => sanitizeText(val).toLowerCase())
+  .refine((val) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val), {
+    message: 'Enter a valid administrator email.',
+  });
+
 const registerSchema = z.object({
-  companyName: z.string().trim().min(2, 'Company name must be at least 2 characters.'),
-  industry: z.string().trim().min(2).optional().default('Manufacturing'),
-  gstin: z.string().trim().optional().default('27NEWCO0000A1Z5'),
-  adminName: z.string().trim().min(2, 'Administrator name is required.'),
-  email: z.string().trim().email('Enter a valid administrator email.'),
-  password: z.string().min(8, 'Password must be at least 8 characters.'),
+  companyName: cleanTextField(2, 'Company name must be at least 2 characters.'),
+  industry: z
+    .string()
+    .optional()
+    .default('Manufacturing')
+    .transform((val) => sanitizeText(val) || 'Manufacturing'),
+  gstin: z
+    .string()
+    .optional()
+    .default('27NEWCO0000A1Z5')
+    .transform((val) => sanitizeText(val).toUpperCase() || '27NEWCO0000A1Z5'),
+  adminName: cleanTextField(2, 'Administrator name is required.'),
+  email: safeEmailField,
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters.')
+    .refine((val) => typeof val === 'string', { message: 'Invalid password format.' }),
 });
 
 const loginSchema = z.object({
-  email: z.string().trim().email('Enter a valid administrator email.'),
+  email: safeEmailField,
   password: z.string().min(1, 'Password is required.'),
 });
 
@@ -115,4 +139,14 @@ export function createAuthRouter() {
   });
 
   return router;
+}
+
+// Hoisted input sanitizer blocking script tags, angle brackets, and NoSQL operator prefixes
+function sanitizeText(raw) {
+  return String(raw || '')
+    .replace(/<\s*script[^>]*>[\s\S]*?<\s*\/\s*script\s*>/gi, '')
+    .replace(/[<>]/g, '')
+    .replace(/javascript:/gi, '')
+    .replace(/^\$+/g, '')
+    .trim();
 }

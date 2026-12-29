@@ -4,7 +4,11 @@ import { z } from 'zod';
 import { connectMongo, isMongoConnected } from '../db/mongo.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errorHandler.js';
-import { AuditLog, sanitizeAuditMetadata } from '../models/AuditLog.js';
+import {
+  AuditLog,
+  getAuditStatsPipeline,
+  sanitizeAuditMetadata,
+} from '../models/AuditLog.js';
 
 const ACTION_VALUES = [
   'INVOICE_UPLOADED',
@@ -59,6 +63,16 @@ export function createAuditLogsRouter() {
   router.use(requireAdmin);
   router.use(ensureMongoConnected);
 
+  // AGGREGATION PIPELINE: Action breakdown & pinned counts per company
+  router.get('/stats', async (req, res, next) => {
+    try {
+      const stats = await getAuditStatsPipeline(req.user.companyId);
+      res.status(200).json(stats);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   // READ: List audit logs isolated to req.user.companyId
   router.get('/', async (req, res, next) => {
     try {
@@ -79,7 +93,7 @@ export function createAuditLogsRouter() {
     }
   });
 
-  // CREATE: Insert a validated company audit log or compliance note
+  // CREATE: Insert audit document with referenced companyId + embedded actor & revisions
   router.post('/', async (req, res, next) => {
     try {
       const data = createAuditSchema.parse(req.body);
@@ -88,11 +102,19 @@ export function createAuditLogsRouter() {
         actorId: req.user.id,
         actorEmail: req.user.email,
         actorName: req.user.name,
+        actor: {
+          userId: req.user.id,
+          name: req.user.name,
+          email: req.user.email,
+        },
         action: data.action,
         entityType: data.entityType,
         entityId: data.entityId,
         summary: data.summary,
         reviewNote: data.reviewNote,
+        revisions: data.reviewNote
+          ? [{ note: data.reviewNote, updatedBy: req.user.email }]
+          : [],
         pinned: data.pinned,
         metadata: sanitizeAuditMetadata(data.metadata),
       });
@@ -103,7 +125,7 @@ export function createAuditLogsRouter() {
     }
   });
 
-  // UPDATE: Verify company ownership before updating summary, reviewNote, or pinned state
+  // UPDATE: Verify company ownership + push embedded revision entry when reviewNote changes
   router.patch('/:id', async (req, res, next) => {
     try {
       if (!mongoose.isValidObjectId(req.params.id)) {
@@ -111,9 +133,20 @@ export function createAuditLogsRouter() {
       }
 
       const updates = updateAuditSchema.parse(req.body);
+      const updateOps = { $set: updates };
+      if (updates.reviewNote) {
+        updateOps.$push = {
+          revisions: {
+            note: updates.reviewNote,
+            updatedBy: req.user.email,
+            updatedAt: new Date(),
+          },
+        };
+      }
+
       const updated = await AuditLog.findOneAndUpdate(
         { _id: req.params.id, companyId: req.user.companyId },
-        { $set: updates },
+        updateOps,
         { new: true, runValidators: true }
       );
 
