@@ -42,6 +42,12 @@ const auditLogSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    // REFERENCING (MongoDB ObjectId ref): Optional parent audit log for follow-up chains (.populate())
+    parentLogId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'AuditLog',
+      default: null,
+    },
     actorId: {
       type: String,
       required: true,
@@ -158,6 +164,7 @@ export async function recordAuditEvent(payload) {
     const noteText = String(payload.reviewNote || '').slice(0, 500);
     return await AuditLog.create({
       companyId: payload.companyId,
+      parentLogId: payload.parentLogId || null,
       actorId: payload.actorId,
       actorEmail: payload.actorEmail,
       actorName: payload.actorName || 'Admin',

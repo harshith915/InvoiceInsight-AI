@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import mongoose from 'mongoose';
 import { verifyTaxCalculations } from '../server/services/aiTools.js';
 import { invoiceExtractionSchema } from '../server/services/aiSchemas.js';
 import { sanitizeValue } from '../server/middleware/security.js';
+import { AuditLog } from '../server/models/AuditLog.js';
 
 describe('Unit Tests — GST Math, Zod Schemas & Security Sanitization', () => {
   it('verifyTaxCalculations validates matching taxable amount, GST, and grand total', () => {
@@ -62,16 +64,37 @@ describe('Unit Tests — GST Math, Zod Schemas & Security Sanitization', () => {
     expect(invalid.success).toBe(false);
   });
 
-  it('sanitizeValue strips script tags, javascript URIs, and prototype pollution keys', () => {
+  it('sanitizeValue strips XSS tags, NoSQL $ operator injection keys, and prototype pollution keys', () => {
     const dirty = JSON.parse(
-      '{"name":"  <script>alert(1)</script>Rajesh  ","url":"javascript:evil()","__proto__":{"admin":true},"constructor":"bad"}'
+      '{"name":"  <script>alert(1)</script><img src=x onerror=alert(1)>Rajesh  ","url":"javascript:evil()","filter":{"$ne":"","$gt":0,"user.role":"admin","status":"VERIFIED"},"__proto__":{"admin":true},"constructor":"bad"}'
     );
 
     const clean = sanitizeValue(dirty);
 
     expect(clean.name).toBe('Rajesh');
     expect(clean.url).toBe('evil()');
-    expect(Object.keys(clean)).toEqual(['name', 'url']);
+    expect(clean.filter).toEqual({ status: 'VERIFIED' });
+    expect(Object.keys(clean)).toEqual(['name', 'url', 'filter']);
     expect(Object.hasOwn(clean, 'constructor')).toBe(false);
+  });
+
+  it('AuditLog schema models both embedded subdocuments and MongoDB ObjectId references', () => {
+    const parentObjectId = new mongoose.Types.ObjectId();
+    const doc = new AuditLog({
+      companyId: 'cmp_test_1',
+      parentLogId: parentObjectId,
+      actorId: 'usr_test_1',
+      actorEmail: 'admin@test.in',
+      actorName: 'Rajesh',
+      actor: { userId: 'usr_test_1', name: 'Rajesh', email: 'admin@test.in' },
+      action: 'COMPLIANCE_NOTE',
+      summary: 'Follow-up note referencing parent audit log',
+      revisions: [{ note: 'Initial check', updatedBy: 'admin@test.in' }],
+    });
+
+    expect(doc.validateSync()).toBeUndefined();
+    expect(doc.parentLogId.toString()).toBe(parentObjectId.toString());
+    expect(doc.actor.email).toBe('admin@test.in');
+    expect(doc.revisions).toHaveLength(1);
   });
 });

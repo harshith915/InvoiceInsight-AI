@@ -4,7 +4,9 @@ export function sanitizeValue(value) {
   if (typeof value === 'string') {
     return value
       .replace(/<\s*script[^>]*>[\s\S]*?<\s*\/\s*script\s*>/gi, '')
+      .replace(/<\s*\/?\s*(?:img|svg|iframe|object|embed|style|link|meta)[^>]*>/gi, '')
       .replace(/javascript:/gi, '')
+      .replace(/[<>]/g, '')
       .trim();
   }
   if (Array.isArray(value)) {
@@ -13,9 +15,11 @@ export function sanitizeValue(value) {
   if (value && typeof value === 'object') {
     const clean = {};
     for (const [k, v] of Object.entries(value)) {
-      if (!BLOCKED_KEYS.has(k)) {
-        clean[k] = sanitizeValue(v);
+      // Block prototype pollution and NoSQL operator keys ($ne, $gt, $where, dot paths)
+      if (BLOCKED_KEYS.has(k) || k.startsWith('$') || k.includes('.')) {
+        continue;
       }
+      clean[k] = sanitizeValue(v);
     }
     return clean;
   }

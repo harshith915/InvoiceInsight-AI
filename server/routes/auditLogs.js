@@ -29,6 +29,7 @@ const createAuditSchema = z.object({
   action: z.enum(ACTION_VALUES).default('COMPLIANCE_NOTE'),
   entityType: z.enum(ENTITY_VALUES).default('WORKSPACE'),
   entityId: z.string().trim().max(120).optional().default(''),
+  parentLogId: z.string().trim().optional().nullable().default(null),
   summary: z.string().trim().min(3, 'Summary must be at least 3 characters.').max(500),
   reviewNote: z.string().trim().max(500).optional().default(''),
   pinned: z.boolean().optional().default(false),
@@ -83,6 +84,7 @@ export function createAuditLogsRouter() {
       };
 
       const logs = await AuditLog.find(filter)
+        .populate('parentLogId', 'action summary createdAt')
         .sort({ pinned: -1, createdAt: -1 })
         .limit(limit)
         .lean();
@@ -93,12 +95,28 @@ export function createAuditLogsRouter() {
     }
   });
 
-  // CREATE: Insert audit document with referenced companyId + embedded actor & revisions
+  // CREATE: Insert audit document with referenced companyId/parentLogId + embedded actor & revisions
   router.post('/', async (req, res, next) => {
     try {
       const data = createAuditSchema.parse(req.body);
+      let resolvedParentId = null;
+      if (data.parentLogId) {
+        if (!mongoose.isValidObjectId(data.parentLogId)) {
+          return next(new ApiError(400, 'Invalid parent audit log ID format.'));
+        }
+        const parentExists = await AuditLog.findOne({
+          _id: data.parentLogId,
+          companyId: req.user.companyId,
+        }).select('_id');
+        if (!parentExists) {
+          return next(new ApiError(404, 'Referenced parent audit log not found.'));
+        }
+        resolvedParentId = parentExists._id;
+      }
+
       const created = await AuditLog.create({
         companyId: req.user.companyId,
+        parentLogId: resolvedParentId,
         actorId: req.user.id,
         actorEmail: req.user.email,
         actorName: req.user.name,
