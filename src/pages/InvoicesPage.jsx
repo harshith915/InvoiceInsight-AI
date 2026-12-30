@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppLayout } from '../Components/common/AppLayout.jsx';
-import { apiRequest } from '../api/client.js';
+import { apiRequest, buildApiUrl } from '../api/client.js';
 
 const formatInr = (val) =>
   new Intl.NumberFormat('en-IN', {
@@ -147,7 +147,7 @@ export function InvoicesPage() {
       if (form.notes.trim()) fd.append('notes', form.notes.trim());
 
       const token = localStorage.getItem('invoiceinsight_token');
-      const response = await fetch('/api/invoices/upload-stream', {
+            const response = await fetch(buildApiUrl('/api/invoices/upload-stream'), {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,
