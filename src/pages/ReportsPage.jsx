@@ -9,7 +9,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { AppLayout } from '../Components/common/AppLayout.jsx';
-import { apiRequest } from '../api/client.js';
+import { apiRequest, buildApiUrl } from '../api/client.js';
 
 const formatInr = (val) =>
   new Intl.NumberFormat('en-IN', {
@@ -60,7 +60,7 @@ export function ReportsPage() {
       const endpoint = type === 'excel' ? '/api/reports/export/excel' : '/api/reports/export/pdf';
       const ext = type === 'excel' ? 'xlsx' : 'pdf';
 
-      const response = await fetch(`${endpoint}?${params.toString()}`, {
+            const response = await fetch(buildApiUrl(`${endpoint}?${params.toString()}`), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
 
