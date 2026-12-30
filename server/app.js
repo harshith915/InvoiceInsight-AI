@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import { createAuthRouter } from './routes/auth.js';
 import { createDashboardRouter } from './routes/dashboard.js';
@@ -57,6 +59,14 @@ export function createApp() {
   app.use('/api/audit-logs', createAuditLogsRouter());
   app.use('/api/rag', createRagRouter());
   app.use('/api', createProcurementRouter());
+    const distDir = path.resolve('dist');
+  const distIndex = path.join(distDir, 'index.html');
+  if (fs.existsSync(distIndex)) {
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
+      res.sendFile(distIndex);
+    });
+  }
   app.use(notFound);
   app.use(errorHandler);
 
