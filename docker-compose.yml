@@ -1,0 +1,26 @@
+services:
+  invoiceinsight-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: invoiceinsight-ai
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://localhost:5000}
+      DATABASE_URL: file:/app/data/dev.db
+      JWT_SECRET: ${DOCKER_JWT_SECRET:-invoiceinsight-docker-production-secret-2026}
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MONGODB_URI: ${MONGODB_URI:-}
+    volumes:
+      - sqlite_data:/app/data
+      - uploads_data:/app/server/uploads
+    restart: unless-stopped
+
+volumes:
+  sqlite_data:
+  uploads_data:
